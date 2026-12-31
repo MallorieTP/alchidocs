@@ -76,6 +76,7 @@ Avec --watch seulement :
 `
 
 type options struct {
+	images, bureau                            bool
 	in                                        []string
 	out, done, errors, report, group, quality string
 	json, version, help, ocr, allowPDF        bool
@@ -94,6 +95,20 @@ func parse(args []string) (options, error) {
 		}
 		name, value, joined := strings.Cut(args[i], "=")
 
+		if run.BureauInstalled() && (name == "--images-only" || name == "--bureau") {
+			if joined {
+				return o, fmt.Errorf("Option sans valeur : %s", name)
+			}
+			if name == "--images-only" {
+				o.images = true
+			} else {
+				o.bureau = true
+			}
+			if o.images && o.bureau {
+				return o, errors.New("Choisissez un seul mode de conversion.")
+			}
+			continue
+		}
 		if flag := map[string]*bool{"--ocr": &o.ocr, "--json": &o.json, "--version": &o.version, "--help": &o.help, "--watch": &o.watch, "--stop": &o.stop, "--allow-pdf": &o.allowPDF}[name]; flag != nil {
 			if joined {
 				return o, fmt.Errorf("L'option %s ne prend pas de valeur.", name)
@@ -232,7 +247,16 @@ func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Dis
 	case err != nil:
 		return fail(stderr, err)
 	case o.help:
-		fmt.Fprint(stdout, usage)
+		help := usage
+		if run.BureauInstalled() {
+			help = run.BureauLabel + "\n" + run.BureauFormats + ". Chaque document Word produit son propre PDF. Seules les images sont regroupées. Excel, PowerPoint et les anciens formats sont refusés.\n--bureau (par défaut, aussi en surveillance) ou --images-only pour laisser docx, docm, xlsx, xlsm, pptx, pptm, doc, xls et ppt sur place.\n" + usage[strings.Index(usage, "Utilisation"):]
+			help = strings.ReplaceAll(strings.Replace(help, "0 route historique", "0 route disponible", 1), "  alchidocs ", "  alchidocs-bureau ")
+			help = strings.Replace(help, "regrouper les fichiers", "regrouper uniquement les images", 1)
+			if run.BureauUnavailable != "" {
+				help += run.BureauUnavailable + "\n"
+			}
+		}
+		fmt.Fprint(stdout, help)
 		return 0
 	case o.version:
 		fmt.Fprintf(stdout, "alchidocs %s\n", Version)
@@ -269,8 +293,15 @@ func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Dis
 		// L'arrêt : le fichier posé par --stop, Ctrl+C, ou le signal que Docker envoie (SIGTERM).
 		ctx, stop := watch.NotifyStop(context.Background())
 		defer stop()
+		var warning bool
+		if run.BureauInstalled() {
+			c.Options.BureauWarning = &warning
+		}
 		if err := runWatch(ctx, c); err != nil {
 			return fail(stderr, err)
+		}
+		if warning {
+			return 1
 		}
 		return 0
 	}
@@ -304,6 +335,8 @@ func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Dis
 // checkWatch refuse les options qui ne vont pas avec --watch ou --stop, ou pas sans.
 func checkWatch(o options) error {
 	switch {
+	case o.images && o.allowPDF || o.stop && (o.images || o.bureau):
+		return errors.New("Options incompatibles avec le mode demandé.")
 	case o.watch && o.stop:
 		return errors.New("Les options --watch et --stop ne vont pas ensemble.")
 	case o.allowPDF && (o.watch || o.stop):
@@ -389,7 +422,8 @@ func settings(o options) (run.Options, error) {
 		OCR:         o.ocr,
 		Group:       o.group != "no",
 		Quality:     imgload.Light,
-		ImagesOnly:  !o.allowPDF,
+		ImagesOnly:  !o.allowPDF && (!run.BureauInstalled() || o.images),
+		RefusePDF:   !o.allowPDF && run.BureauInstalled() && !o.images,
 		LimitInputs: true,
 	}
 	if o.quality == "original" {

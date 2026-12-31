@@ -14,6 +14,7 @@ import (
 
 // Form est ce que montre la fenêtre de lancement.
 type Form struct {
+	Bureau            bool
 	OCR               bool
 	In                string // dossier à convertir ; si Dropped, ce qui a été déposé
 	Out, Done, Errors string // chemins complets
@@ -115,7 +116,9 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 			initial.In, initial.Dropped = dropped(paths), true
 		}
 		chosen, proceed, err := d.ShowForm(initial, func(f Form) (string, bool) {
-			return preview(runOptions(apply(f), paths))
+			candidate := runOptions(apply(f), paths)
+			chooseBureau(&candidate, f.Bureau)
+			return preview(candidate)
 		})
 		switch {
 		case err != nil:
@@ -136,6 +139,7 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 		_, err = config.Save(exeDir, userDir, saved)
 		unsaved = err != nil
 		opts = runOptions(cfg, paths)
+		chooseBureau(&opts, chosen.Bureau)
 		opts.Group = chosen.Group
 		opts.Progress = d.Progress
 	}
@@ -156,7 +160,11 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 	if withoutOCR {
 		res.Warnings = append([]string{"Ce système ne propose pas la reconnaissance de texte. Conversion sans OCR. Pour désactiver l’option, indiquez ocr = non dans alchidocs.ini."}, res.Warnings...)
 	}
-	if res.ExitCode() != 0 {
+	code = res.ExitCode()
+	if unsaved && run.BureauInstalled() {
+		code = 1
+	}
+	if code != 0 {
 		kind = Warning
 	}
 	if d == nil {
@@ -172,7 +180,7 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 		}
 		d.Show(text, kind)
 	}
-	return res.ExitCode()
+	return code
 }
 
 // runOptions rend ce qu'il faut convertir : les chemins donnés, sinon le dossier des
@@ -218,18 +226,64 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+func pluralRefus(n int) string {
+	if n > 1 {
+		return "refusés"
+	}
+	return "refusé"
+}
+
 // preview rend la ligne de la fenêtre de lancement et dit si la conversion est
 // possible.
 func preview(o run.Options) (line string, ok bool) {
-	convertibles, autres, err := run.Preview(o)
+	convertibles, autres, surPlace, err := run.PreviewDetails(o)
 	if err != nil {
 		return run.Visible(err.Error()), false
+	}
+	if run.BureauInstalled() {
+		line = fmt.Sprintf("%d à convertir · %d %s · %d sur place.", convertibles, autres, pluralRefus(autres), surPlace)
+		if autres > 0 {
+			if o.Errors != "" {
+				line += fmt.Sprintf(" Refus vers « %s ».", run.FolderName(o.Errors))
+			} else {
+				line += " Les refus restent sur place."
+			}
+		}
+		return run.Visible(line), convertibles+autres > 0
 	}
 	dir := ""
 	if len(o.In) == 1 && isDir(o.In[0]) {
 		dir = o.In[0]
 	}
 	return run.Visible(countLine(dir, o.Errors, convertibles, autres) + " Les PDF reçus restent en place."), convertibles+autres > 0
+}
+
+// Conserver les noms et les chiffres même si le suivi n'a pas pu être écrit.
+func textIssue(note string) bool {
+	return strings.Contains(note, " mot ") || strings.Contains(note, " mots ") || strings.Contains(note, "texte du PDF") || strings.Contains(note, "texte en trop")
+}
+
+func officeDetails(res run.Result) []string {
+	var details []string
+	for _, priority := range []bool{true, false} {
+		for _, m := range res.Made {
+			for j, note := range m.Office {
+				if !strings.HasPrefix(note, run.ReviewPrefix) || textIssue(note) != priority {
+					continue
+				}
+				name := m.PDF
+				if j < len(m.Sources) {
+					name = m.Sources[j]
+				}
+				detail := strings.Replace(note, run.WordNotice, "", 1)
+				details = append(details, filepath.Base(name)+" — "+strings.Join(strings.Fields(detail), " "))
+				if len(details) == maxWarnings {
+					return details
+				}
+			}
+		}
+	}
+	return details
 }
 
 // summary rend le bilan de la fenêtre finale : le bilan entier s'il tient en
@@ -248,6 +302,27 @@ func summary(res run.Result, outDir, errorsDir string) string {
 	case n > 1:
 		lines = append(lines, fmt.Sprintf("%d PDF créés dans « %s ».", n, run.FolderName(outDir)))
 	}
+	for _, m := range res.Made {
+		if len(m.Office) > 0 {
+			lines = append(lines, run.WordNotice)
+			break
+		}
+	}
+	if n := res.OfficeChecks(); n > 0 {
+		label := "documents bureautiques"
+		if n == 1 {
+			label = "document bureautique"
+		}
+		lines = append(lines, fmt.Sprintf("%d %s à vérifier.", n, label))
+	}
+	if run.BureauInstalled() || res.OfficeChecks() > 0 {
+		for _, s := range res.Skipped {
+			if strings.Contains(s.Reason, "ancien format") || strings.Contains(s.Reason, "Excel et PowerPoint") {
+				lines = append(lines, "Format refusé ("+filepath.Ext(s.File)+"). Exportez le document depuis son application.")
+				break
+			}
+		}
+	}
 	var total run.Reading
 	for _, m := range res.Made {
 		if m.OCR != nil {
@@ -257,10 +332,16 @@ func summary(res run.Result, outDir, errorsDir string) string {
 	if total.Notice != "" {
 		lines = append(lines, total.String())
 	}
-	for _, w := range res.Warnings[:min(len(res.Warnings), maxWarnings)] {
+	details := officeDetails(res)
+	lines = append(lines, details...)
+	if n := res.OfficeChecks() - len(details); n > 0 {
+		lines = append(lines, fmt.Sprintf("… %d autres documents à vérifier.", n))
+	}
+	limit := maxWarnings - len(details)
+	for _, w := range res.Warnings[:min(len(res.Warnings), limit)] {
 		lines = append(lines, "Attention : "+w)
 	}
-	switch rest := len(res.Warnings) - maxWarnings; {
+	switch rest := len(res.Warnings) - limit; {
 	case rest == 1:
 		lines = append(lines, "… et 1 autre avertissement.")
 	case rest > 1:
@@ -280,8 +361,19 @@ func summary(res run.Result, outDir, errorsDir string) string {
 	if shown > room {
 		shown = room - 1 // une ligne pour dire combien manquent : 2 au moins
 	}
-	for _, s := range res.Skipped[:shown] {
-		lines = append(lines, fmt.Sprintf("  %s   (%s)", filepath.Base(s.File), s.Reason))
+	// En mode bureau seulement, montrer les refus de texte en premier.
+	priority := run.BureauInstalled() || res.OfficeChecks() > 0
+	left := shown
+	for _, first := range []bool{true, false} {
+		for _, s := range res.Skipped {
+			if left == 0 {
+				break
+			}
+			if (priority && textIssue(s.Reason)) == first {
+				lines = append(lines, fmt.Sprintf("  %s   (%s)", filepath.Base(s.File), s.Reason))
+				left--
+			}
+		}
 	}
 	if rest := len(res.Skipped) - shown; rest > 0 {
 		text := fmt.Sprintf("… et %d autres fichiers laissés de côté.", rest)
@@ -323,4 +415,11 @@ func countLine(dir, errorsDir string, convertibles, autres int) string {
 		text += fmt.Sprintf(" %d autres fichiers iront dans « %s ».", autres, run.FolderName(errorsDir))
 	}
 	return text
+}
+
+func chooseBureau(o *run.Options, enabled bool) {
+	if enabled && run.BureauReady() {
+		o.ImagesOnly = false
+		o.RefusePDF = true
+	}
 }

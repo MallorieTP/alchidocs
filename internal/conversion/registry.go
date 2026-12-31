@@ -10,6 +10,7 @@ import (
 
 	"alchidocs/internal/imgload"
 	"alchidocs/internal/office"
+	"alchidocs/internal/run"
 )
 
 const Schema = "alchidocs.capabilities/1"
@@ -60,7 +61,21 @@ func Snapshot() Catalogue {
 			Engine: "moteur Go historique (imgload + pdfout)", Version: "public-source-preview", Evidence: "Tests de source; validation locale requise",
 			Limits: "Image uniquement; contenu reconnu par le decodeur. PDF existant non nettoye. Le decodeur synchrone ne fournit pas de hard-timeout. Pilote professionnel exige ACL, watchdog et revue IT.", EntryPoint: "alchidocs --in <image> --out <dossier>"})
 	}
-	for _, in := range []string{"docx", "xlsx", "pptx", "odt", "ods", "odp", "txt", "rtf", "csv"} {
+	other := []string{"docx", "xlsx", "pptx", "odt", "ods", "odp", "txt", "rtf", "csv"}
+	if run.BureauInstalled() {
+		other = other[1:]
+		for _, in := range strings.Split(run.BureauFormats, ", ") {
+			route := Capability{Input: in, Output: "pdf", Mode: "pdf", State: Blocked, Engine: "topdf", Version: "0.2.2", Evidence: "Essais fictifs, diffusion suspendue", Limits: run.BureauUnavailable}
+			if run.BureauReady() {
+				route.Operational = true
+				route.State = "experimental"
+				route.Limits = "Windows, 20 Mio, macros non exécutées, rendu à vérifier."
+				route.EntryPoint = "alchidocs-bureau --bureau --in <document> --out <dossier>"
+			}
+			routes = append(routes, route)
+		}
+	}
+	for _, in := range other {
 		if _, err := office.PlanFor("fixture." + in); err != nil {
 			continue
 		}
@@ -85,7 +100,13 @@ func Snapshot() Catalogue {
 		routes = append(routes, Capability{Input: "pdf", Output: out, Mode: "editable", State: Blocked, Engine: "Reconstruction de tableaux attestes", Version: "public-source-preview", EntryPoint: "alchidocs-reconstruction (laboratoire distinct)", Evidence: "Tableaux fictifs attestes, fichiers ouverts et controles", Limits: "Uniquement tables et cellules provenant d'une verification humaine de la version exacte, aucune inference OCR de chiffre, formule ou table. Une attestation fournie par le client ne suffit pas."})
 	}
 	routes = append(routes, Capability{Input: "pdf", Output: "tables-candidates", Mode: "text", State: Blocked, Engine: "Extraction native de candidats, worker Docker", Version: "non distribue", Evidence: "Moteur non fourni; candidats non verifies seulement", Limits: "Couche texte native, aucune OCR de tableau, aucune validation de cellule, aucun export XLSX/CSV. Revue humaine obligatoire.", EntryPoint: ""})
-	return Catalogue{Schema: Schema, Routes: routes, MaxBatchEntries: 1000, NewRoutesEnabled: false, LaboratoryWorker: "non distribue", LaboratoryEvidence: "Aucun moteur externe fourni dans ce snapshot. Routes nouvelles non activables.", Note: "Catalogue de consultation; ne lit ni ne convertit de fichier. Les routes laboratoire ne sont pas disponibles dans le flux normal, UI, MCP ou surveillance. Les anciennes commandes restent distinctes."}
+	c := Catalogue{Schema: Schema, Routes: routes, MaxBatchEntries: 1000, NewRoutesEnabled: false, LaboratoryWorker: "non distribue", LaboratoryEvidence: "Aucun moteur externe fourni dans ce snapshot. Routes nouvelles non activables.", Note: "Catalogue de consultation; ne lit ni ne convertit de fichier. Les routes laboratoire ne sont pas disponibles dans le flux normal, UI, MCP ou surveillance. Les anciennes commandes restent distinctes."}
+	if run.BureauInstalled() {
+		c.NewRoutesEnabled = run.BureauReady()
+		c.LaboratoryEvidence = "Moteurs externes indisponibles."
+		c.Note = run.BureauLabel + ". " + run.BureauUnavailable
+	}
+	return c
 }
 
 func normalizeFormat(v string) string {

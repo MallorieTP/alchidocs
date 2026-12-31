@@ -1,6 +1,7 @@
 # Alchidocs au poste de travail
 
 **Avis au 31 décembre 2026 — réserver aux essais sur fichiers fictifs générés.** Le programme est en développement, sans certification ni version publiée annoncée. La construction ne signe pas l’exécutable. La mesure de reconnaissance sur factures ne vaut pas autorisation de traiter des documents réels, sensibles ou fournis par des tiers. Voir [la politique de sécurité](../SECURITY.md), [le journal du projet](../CHANGELOG.md) et [le script de construction](../build.ps1).
+[Alchidocs Bureautique](BUREAUTIQUE.md) est un second programme expérimental pour les images et les documents Word (.docx et .docm). Sa diffusion reste suspendue.
 
 ## Que fait-il ?
 

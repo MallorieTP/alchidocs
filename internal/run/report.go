@@ -33,6 +33,20 @@ var errForeign = errors.New("pas un fichier de suivi")
 // s'il y a quelque chose à noter. Un échec n'annule rien : il devient un
 // avertissement.
 func (r *Result) report(o Options, start time.Time) {
+	// En surveillance, réutiliser le canal existant du journal. Compter les
+	// incidents avant de transmettre aussi la simple réserve de relecture.
+	if o.BureauWarning != nil && BureauInstalled() {
+		defer func() {
+			if r.ExitCode() != 0 {
+				*o.BureauWarning = true
+			}
+			for _, m := range r.Made {
+				for _, note := range m.Office {
+					r.Warnings = append(r.Warnings, filepath.Base(m.Sources[0])+" — "+note)
+				}
+			}
+		}()
+	}
 	path := o.Report
 	if path == "" {
 		return
@@ -41,7 +55,11 @@ func (r *Result) report(o Options, start time.Time) {
 	var rows [][]string
 	for _, m := range r.Made {
 		for _, source := range m.Sources {
-			rows = append(rows, []string{date, "converti", source, m.PDF, strconv.Itoa(m.Pages), m.OCR.String()})
+			reason := m.OCR.String()
+			if len(m.Office) != 0 {
+				reason = strings.TrimSpace(reason + " " + strings.Join(m.Office, " "))
+			}
+			rows = append(rows, []string{date, "converti", source, m.PDF, strconv.Itoa(m.Pages), reason})
 		}
 	}
 	for _, s := range r.Skipped {

@@ -2,6 +2,17 @@
 
 Ce journal décrit des états de développement et les preuves associées, pas des versions binaires ni une garantie de sécurité. Aucun tag de release ou paquet exécutable n'est annoncé ici.
 
+## 31 décembre 2026 — version 0.4.1 : un second programme expérimental pour Word
+
+- `alchidocs.exe` se comporte comme en version 0.4.0 : mêmes conversions, mêmes messages, mêmes codes de sortie. Son code reçoit seulement un point d’accroche qui permet à un second programme d’ajouter un format. Rien n’y est branché dans `alchidocs.exe`, et aucun de ses essais existants n’a été modifié.
+- Le dossier `bureau/` contient le code d’[Alchidocs Bureautique](docs/BUREAUTIQUE.md), un second programme **expérimental** : il reprend le programme de base et convertit en plus les documents Word `.docx` et `.docm`, sur le poste, sans Word ni LibreOffice. Excel et PowerPoint sont refusés. Sa diffusion reste bloquée.
+- Chaque conversion Word est signalée dans le bilan comme devant être relue avant envoi ; cette réserve n’est pas écrite dans le PDF. Le programme compare les mots du document et ceux du PDF : il refuse les écarts qui dépassent les seuils documentés et signale les écarts plus faibles. Ce contrôle ne garantit pas la fidélité de la mise en page.
+- Avant toute conversion, il refuse les modifications suivies et le contenu masqué qu’il reconnaît, ainsi que les documents dont la structure interne est inhabituelle. Un tableau, une numérotation automatique, des commentaires ou une variante d’en-tête déclenchent un avertissement précis.
+- Trois limites connues du programme de base, relevées pendant ce travail, restent inchangées et seront traitées à part : les données annexes d’un original rangé vers un autre disque, le contrôle du délai juste avant la publication d’un PDF, et le rangement d’un document de plusieurs pages après un incident en surveillance.
+- Mesures du jour sous Windows 11 pour `alchidocs.exe` : 983 réussites, 5 cas ignorés, 0 échec, essais de vraies fenêtres et de lecture réelle compris ; suite verte sous Linux dans un conteneur sans réseau limité à 4 Go ; `govulncheck` sans alerte ; trois compilations dans trois dossiers, même fichier.
+- Sur la forge de développement, le contrôle automatique d’une demande de fusion analyse, essaie et compile désormais aussi le module `bureau/`. Ses essais propres à Windows ne tournent que sur un poste Windows.
+- Empreinte SHA-256 d'`alchidocs.exe` 0.4.1 : `2d3563716b7a0f734d72aab9f6de7d3769df98e5b349139ff0c41e0acb8ca0c9`.
+
 ## 31 décembre 2026 — version 0.4.0
 
 - Sous Windows, une case facultative ou `--ocr` ajoute du texte cherchable, à vérifier sur l’image. La reconnaissance française s’exécute localement dans un processus séparé. La surveillance et les outils MCP acceptent aussi ce choix.

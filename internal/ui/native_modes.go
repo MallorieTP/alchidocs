@@ -1,5 +1,4 @@
-// Package ui exposes a read-only projection of the common conversion catalogue
-// to the Windows dialog. Only its already-existing image workflow can execute.
+// Package ui présente les conversions disponibles dans cet exécutable.
 package ui
 
 import (
@@ -7,6 +6,7 @@ import (
 	"slices"
 
 	"alchidocs/internal/conversion"
+	"alchidocs/internal/run"
 )
 
 type nativeMode struct {
@@ -16,10 +16,7 @@ type nativeMode struct {
 
 const legacyModeIndex = 0
 
-// nativeModes does not open files or probe engines. New operational routes in a
-// future catalogue still cannot open the old CLI commit path. The native adapter
-// has no implementation of new execution, so it remains blocked even if the
-// catalogue state changes. A separate qualified executor/confirmation is needed.
+// Les métadonnées du catalogue seules ne peuvent pas activer un moteur.
 func nativeModes(c conversion.Catalogue) []nativeMode {
 	valid := c.Schema == conversion.Schema
 	imageFormats := []string{"jpeg", "png", "heic", "tiff", "bmp", "gif", "webp"}
@@ -80,6 +77,13 @@ func nativeModes(c conversion.Catalogue) []nativeMode {
 		}
 		modes = append(modes, nativeMode{g.label + " (indisponible)", status + " " + g.note + " Aucun fichier lu ou déplacé dans ce choix. Réglages historiques désactivés.", false})
 	}
+	if legacy && run.BureauInstalled() {
+		modes[1] = nativeMode{run.BureauLabel, run.BureauFormats + ". Un PDF par Word. Seules les images sont regroupées. Excel, PowerPoint et anciens formats refusés.", run.BureauReady()}
+		if !run.BureauReady() {
+			modes[1].note = run.BureauUnavailable
+			modes[1].label += " (indisponible)"
+		}
+	}
 	return modes
 }
 
@@ -90,5 +94,5 @@ func nativeModeAt(modes []nativeMode, index int) nativeMode {
 	return modes[index]
 }
 func nativeLegacyAllowed(modes []nativeMode, index int) bool {
-	return index == legacyModeIndex && nativeModeAt(modes, index).legacy
+	return (index == legacyModeIndex || index == 1 && run.BureauReady()) && nativeModeAt(modes, index).legacy
 }

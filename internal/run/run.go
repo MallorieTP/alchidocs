@@ -36,7 +36,9 @@ type Options struct {
 	Group    bool
 	Quality  imgload.Quality
 	// ImagesOnly leaves received PDFs untouched; no decoder or mover sees them.
-	ImagesOnly bool
+	ImagesOnly    bool
+	BureauWarning *bool // cumul des incidents de conversion en surveillance bureautique
+	RefusePDF     bool  // Le mode mixte conserve aussi les PDF reçus sur place.
 	// LimitInputs bounds directory enumeration (including ignored entries).
 	LimitInputs bool
 
@@ -109,6 +111,7 @@ type Entry struct {
 }
 
 type Made struct {
+	Office  []string `json:"office,omitempty"` // notes du document Word, absentes pour les autres formats
 	OCR     *Reading `json:"ocr,omitempty"`
 	PDF     string   `json:"pdf"` // chemin complet
 	Pages   int      `json:"pages"`
@@ -149,7 +152,7 @@ type Unmoved struct {
 
 // ExitCode rend 0, ou 1 s'il y a un fichier laissé de côté ou un avertissement.
 func (r Result) ExitCode() int {
-	if len(r.Skipped) > 0 || len(r.Warnings) > 0 {
+	if len(r.Skipped) > 0 || len(r.Warnings) > 0 || r.OfficeChecks() > 0 {
 		return 1
 	}
 	return 0
@@ -238,7 +241,7 @@ func (m incomingFiles) of(pages []string) []string {
 }
 
 // incoming rattache chaque fichier en cours d'envoi aux pages du document qu'il
-// rejoindra : celles avec lesquelles group.Make le réunirait sous son nom final. pages :
+// rejoindra : celles avec lesquelles documentGroups le réunirait sous son nom final. pages :
 // les fichiers à réunir. Rien à faire sans o.Ready.
 func (f folder) incoming(o Options, pages []string) incomingFiles {
 	found := incomingFiles{}
@@ -257,7 +260,7 @@ func (f folder) incoming(o Options, pages []string) incomingFiles {
 		} else {
 			all = append(slices.Clone(pages), final)
 		}
-		for _, g := range group.Make(all, o.Group) {
+		for _, g := range documentGroups(all, o.Group) {
 			if !slices.Contains(g.Files, final) {
 				continue
 			}
@@ -366,7 +369,7 @@ func Execute(ctx context.Context, o Options) (Result, error) {
 			}
 		}
 		incoming := f.incoming(o, names)
-		for _, g := range group.Make(names, o.Group) {
+		for _, g := range documentGroups(names, o.Group) {
 			if ctx.Err() == nil && f.held(o, g.Files, incoming.of(g.Files)) {
 				res.Held++
 				continue
@@ -548,10 +551,18 @@ func HoldLog(o Options) (release func(), err error) {
 // des autres, qui iraient dans « Erreurs ». Les documents que Ready fait attendre ne
 // sont pas comptés.
 func Preview(o Options) (convertibles, autres int, err error) {
-	folders, _, err := list(&o)
+	convertibles, autres, _, err = PreviewDetails(o)
+	return
+}
+
+// PreviewDetails distingue aussi les fichiers signalés mais laissés sur place.
+// Le tri porte sur les formats, sans ouvrir les documents.
+func PreviewDetails(o Options) (convertibles, autres, surPlace int, err error) {
+	folders, ignoredFiles, err := list(&o)
+	surPlace = len(ignoredFiles)
 	if o.Ready == nil {
 		convertibles, autres = count(folders)
-		return convertibles, autres, err
+		return convertibles, autres, surPlace, err
 	}
 	for _, f := range folders {
 		var names []string
@@ -563,20 +574,24 @@ func Preview(o Options) (convertibles, autres int, err error) {
 			}
 		}
 		incoming := f.incoming(o, names)
-		for _, g := range group.Make(names, o.Group) {
+		for _, g := range documentGroups(names, o.Group) {
 			if f.ready(o, g.Files, incoming.of(g.Files)) {
-				convertibles += len(g.Files)
+				if refusedFormat(g.Files[0]) {
+					autres += len(g.Files)
+				} else {
+					convertibles += len(g.Files)
+				}
 			}
 		}
 	}
-	return convertibles, autres, err
+	return convertibles, autres, surPlace, err
 }
 
 // count sépare les fichiers d'un format pris en charge des autres.
 func count(folders []folder) (convertibles, autres int) {
 	for _, f := range folders {
 		for _, name := range f.names {
-			if convertible(name) {
+			if convertible(name) && !refusedFormat(name) {
 				convertibles++
 			} else {
 				autres++
@@ -722,7 +737,7 @@ func list(o *Options) (folders []folder, ignoredFiles []Skipped, err error) {
 		path := filepath.Join(dir, name)
 		reason := ""
 		switch {
-		case ignored(name, exeName):
+		case ignored(name, exeName) || bureauCompanion(dir, name, exe):
 			if !named {
 				return
 			}
@@ -731,7 +746,11 @@ func list(o *Options) (folders []folder, ignoredFiles []Skipped, err error) {
 			reason = "fichier ignoré (nom terminé par un point ou une espace)"
 		case errors.Is(lstatErr, plainfile.ErrSpecial):
 			reason = special
-		case o.ImagesOnly && isPDF(name):
+		case additional(name) && BureauUnavailable != "":
+			reason = BureauUnavailable
+		case additional(name) && o.ImagesOnly:
+			reason = "mode images seulement, document bureautique laissé sur place"
+		case (o.ImagesOnly || o.RefusePDF && BureauInstalled()) && isPDF(name):
 			reason = inputPDFRefused
 		}
 		id := pathKey(path, caseSensitive)
@@ -875,7 +894,7 @@ func (f *folder) takeDevices(grouped bool) (taken []string) {
 		}
 	}
 	drop := map[string]bool{}
-	for _, g := range group.Make(names, grouped) {
+	for _, g := range documentGroups(names, grouped) {
 		if !deviceName(g.Name) {
 			continue
 		}
@@ -994,6 +1013,11 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
 
+// Réserver les pièces supplémentaires uniquement à côté du second exécutable.
+func bureauCompanion(dir, name, exe string) bool {
+	return BureauInstalled() && exe != "" && strings.EqualFold(name, filepath.Base(exe)+".sha256") && sameFile(dir, filepath.Dir(exe))
+}
+
 // ignored dit si un fichier trouvé dans un dossier est passé sous silence : ni
 // converti ni déplacé. Les fichiers livrés avec le programme en font partie.
 func ignored(name, exeName string) bool {
@@ -1011,9 +1035,28 @@ func ignored(name, exeName string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "~$")
 }
 
+// Les versions et les homonymes bureautiques restent indépendants, y compris
+// pendant l’attente de fichiers en cours de copie et le contrôle des noms.
+func documentGroups(names []string, enabled bool) []group.Group {
+	if !enabled || !BureauInstalled() {
+		return group.Make(names, enabled)
+	}
+	var pages, documents []string
+	for _, name := range names {
+		if additional(name) || isPDF(name) {
+			documents = append(documents, name)
+		} else {
+			pages = append(pages, name)
+		}
+	}
+	groups := append(group.Make(pages, true), group.Make(documents, false)...)
+	slices.SortStableFunc(groups, func(a, b group.Group) int { return strings.Compare(a.Name, b.Name) })
+	return groups
+}
+
 // convertible dit si l'extension est celle d'une image prise en charge ou d'un PDF.
 func convertible(name string) bool {
-	return imgload.Supported(filepath.Ext(name)) || isPDF(name)
+	return imgload.Supported(filepath.Ext(name)) || isPDF(name) || additional(name)
 }
 
 func isPDF(name string) bool {
@@ -1093,6 +1136,7 @@ func (r *Result) convert(ctx context.Context, o Options, dir string, g group.Gro
 			size += n
 		}
 	}
+	var office []string
 	tooMuch := size > imgload.DocumentCap
 	zone := 0
 	for i, path := range paths {
@@ -1108,7 +1152,31 @@ func (r *Result) convert(ctx context.Context, o Options, dir string, g group.Gro
 			continue
 		}
 		var err error
-		if sources[i], err = loadFile(path, o.Quality); err == nil {
+		if additional(path) {
+			var warning, reason string
+			active := ctx
+			if o.Finish {
+				active = context.WithoutCancel(ctx)
+			}
+			sources[i].PDF, warning, reason, err = AdditionalPDF(active, path)
+			if active.Err() != nil {
+				return
+			}
+			if warning != "" {
+				office = []string{warning}
+			}
+			if reason != "" {
+				bad[i] = reason
+				continue
+			}
+			if err == nil && len(sources[i].PDF) == 0 {
+				bad[i] = unreadable
+				continue
+			}
+		} else {
+			sources[i], err = loadFile(path, o.Quality)
+		}
+		if err == nil {
 			zone = max(zone, zoneOf(path))
 			if held += weight(sources[i]); held > imgload.DocumentCap {
 				tooMuch = true
@@ -1238,7 +1306,7 @@ func (r *Result) convert(ctx context.Context, o Options, dir string, g group.Gro
 	if reading != nil {
 		reading.setNotice()
 	}
-	r.Made = append(r.Made, Made{OCR: reading, PDF: pdf, Pages: pages, Sources: paths})
+	r.Made = append(r.Made, Made{Office: office, OCR: reading, PDF: pdf, Pages: pages, Sources: paths})
 	if o.Done == "" {
 		return
 	}
@@ -1552,4 +1620,50 @@ func (r *Result) skip(o Options, path, reason string, blocked bool, before fs.Fi
 	if before != nil && blocked {
 		r.Stuck = append(r.Stuck, Unmoved{Path: path, Info: before})
 	}
+}
+
+// Seul le second programme installe ces deux fonctions au démarrage.
+// Une erreur de lecture conserve les règles des fichiers indisponibles.
+// Un motif de refus suit le circuit des fichiers en erreur.
+var AdditionalFormat func(name string) bool
+var AdditionalPDF func(ctx context.Context, path string) (pdf []byte, warning, reason string, readErr error)
+
+func additional(name string) bool {
+	return BureauInstalled() && AdditionalFormat(name)
+}
+
+// Ces capacités sont fixées avant le démarrage du serveur ou de la fenêtre.
+var BureauUnavailable string
+
+func refusedFormat(name string) bool {
+	return additional(name) && !WordFile(name)
+}
+
+func WordFile(name string) bool {
+	return slices.Contains(wordExtensions, strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), "."))
+}
+
+const BureauLabel = "Images et documents Word → PDF (expérimental)"
+const BureauFormats = "docx, docm"
+
+var wordExtensions = strings.Split(BureauFormats, ", ")
+
+func BureauInstalled() bool { return AdditionalFormat != nil && AdditionalPDF != nil }
+func BureauReady() bool     { return BureauInstalled() && BureauUnavailable == "" }
+
+// La réserve systématique ne change pas le code de sortie. Seuls les
+// avertissements précis commencent par ReviewPrefix.
+const WordNotice = "Converti depuis Word : à relire avant envoi."
+const ReviewPrefix = "À vérifier"
+
+func (r Result) OfficeChecks() int {
+	n := 0
+	for _, m := range r.Made {
+		for _, note := range m.Office {
+			if strings.HasPrefix(note, ReviewPrefix) {
+				n++
+			}
+		}
+	}
+	return n
 }

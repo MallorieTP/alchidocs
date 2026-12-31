@@ -13,6 +13,7 @@ import (
 
 	"alchidocs/internal/cli"
 	"alchidocs/internal/conversion"
+	"alchidocs/internal/run"
 )
 
 var (
@@ -211,7 +212,11 @@ func (f *formWindow) create() bool {
 	}
 	f.line = createControl("STATIC", "", ssNoPrefix|ssEditControl, f.hwnd, 0)
 	f.warnings = createControl("STATIC", "", ssNoPrefix|ssEditControl, f.hwnd, 0)
-	f.group = createControl("BUTTON", "Regrouper les fichiers du même nom en un seul PDF", wsTabStop|bsAutoCheckBox, f.hwnd, idGroup)
+	groupLabel := "Regrouper les fichiers du même nom en un seul PDF"
+	if run.BureauInstalled() {
+		groupLabel = "Regrouper uniquement les images du même nom"
+	}
+	f.group = createControl("BUTTON", groupLabel, wsTabStop|bsAutoCheckBox, f.hwnd, idGroup)
 	f.ocr = createControl("BUTTON", "Rendre le texte cherchable (OCR) — à vérifier sur l’image", wsTabStop|bsAutoCheckBox, f.hwnd, idOCR)
 	f.convert = createControl("BUTTON", "Convertir", wsTabStop|bsDefPushButton, f.hwnd, idConvert)
 	f.close = createControl("BUTTON", "Fermer", wsTabStop, f.hwnd, idClose)
@@ -275,7 +280,7 @@ func (f *formWindow) end(proceed bool) {
 	if f.ended {
 		return
 	}
-	f.ended, f.proceed = true, proceed && f.allowed && f.legacySelected()
+	f.ended, f.proceed = true, proceed && f.allowed && f.legacySelected() && (!run.BureauInstalled() || f.readMode() == f.modeIndex)
 	checked, _, _ := procSendMessage.Call(uintptr(f.group), bmGetCheck, 0, 0)
 	f.form.Group = checked == bstChecked
 	checked, _, _ = procSendMessage.Call(uintptr(f.ocr), bmGetCheck, 0, 0)
@@ -328,6 +333,7 @@ func (f *formWindow) evaluateForm() (line string, ok bool) {
 	if !f.legacySelected() {
 		return "Conversion indisponible pour ce choix. Rien ne sera lu, converti ou déplacé.", false
 	}
+	f.form.Bureau = run.BureauReady() && f.readMode() == 1
 	return f.check(f.form)
 }
 

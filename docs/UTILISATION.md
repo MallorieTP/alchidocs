@@ -1,6 +1,7 @@
 # Première utilisation locale (fichiers fictifs uniquement)
 
 Ce dépôt public contient les sources d'un candidat expérimental. Aucune installation, image Docker ou version professionnelle n'est fournie. L'application historique convertit des images en PDF. Le catalogue peut décrire d'autres routes sans les rendre exécutables : ne pas confondre plan, laboratoire et conversion disponible.
+[Alchidocs Bureautique](BUREAUTIQUE.md) est un second programme expérimental pour les images et les documents Word (.docx et .docm). Sa diffusion reste suspendue.
 
 ## Déposer les fichiers
 
@@ -22,7 +23,7 @@ if ((Get-FileHash essai-entree/petit.jpg -Algorithm SHA256).Hash -ne $avant) { t
 Get-ChildItem essai-sortie -File
 ```
 
-Linux 64 bits, après compilation locale avec `go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.4.0" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
+Linux 64 bits, après compilation locale avec `go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.4.1" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
 
 ```sh
 set -e
