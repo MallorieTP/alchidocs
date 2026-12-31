@@ -1,0 +1,17 @@
+# Generated files, never committed in a source-only publication.
+/testdata/
+/dist/
+/alchidocs
+/alchidocs.exe
+/alchidocs-reconstruction
+/alchidocs-reconstruction.exe
+*.dll
+*.zip
+*.bundle
+*.tar
+*.log
+.env
+.env.*
+*.pem
+*.key
+.superpowers/

@@ -1,0 +1,65 @@
+# Journal du code source public
+
+Ce journal décrit des états de développement et les preuves associées, pas des versions binaires ni une garantie de sécurité. Aucun tag de release ou paquet exécutable n'est annoncé ici.
+
+## 31 décembre 2026 — version 0.3.0 : le programme s'appelle Alchidocs
+
+- Les programmes s’appellent désormais `alchidocs.exe` et `alchidocs-linux-amd64`. Les commandes, les fichiers de réglages et les marques de surveillance changent aussi de nom.
+- Alchidocs lit encore les anciens réglages et reconnaît les anciennes marques de surveillance, demandes d’arrêt et notes de reprise.
+- Sous Windows, le bilan précise quand un nom se termine par un point ou une espace. Le guide indique dès le dépôt des fichiers que le double-clic laisse les PDF reçus en place.
+- Un essai du journal de la surveillance (`TestSortiePleine`) échouait parfois sur une machine chargée : il attend maintenant que la sortie ait pris sa première ligne. Le programme n'était pas en cause.
+- Nouveau : `scripts/version/` et `docs/VERSION.md`, pour rassembler ce qu'un service informatique vérifie (empreintes, liste des composants, failles connues, comptes d'essais) et contrôler que deux compilations donnent le même fichier.
+- Mesures du jour sous Windows 11 : 896 réussites, 5 cas ignorés, 0 échec, essais de vraies fenêtres compris ; suite verte sous Linux dans un conteneur limité à 4 Go ; `govulncheck` sans alerte ; quatre compilations dans quatre dossiers, même fichier ; aucune connexion TCP ni port UDP vus pendant la conversion de 41 images (84 relevés en 41 secondes).
+- Empreinte SHA-256 d'`alchidocs.exe` 0.3.0 : `b02fde4887cff834b33f5e47bea4ad3f7db082c129bf431096f313bcdcc5f0ce`.
+
+## 31 décembre 2026 — version 0.2.0 : nouvel aspect des fenêtres
+
+- Les fenêtres s'appellent « Alchidocs », utilisent la police du système et suivent la densité de chaque écran. La mise en page est plus aérée. Aucun texte de message, aucun réglage et aucun comportement de conversion ne change.
+- Les fichiers gardent leur ancien nom : `toutenpdf.exe`, `toutenpdf.ini`.
+- Essais sous Windows 11 : 889 réussites, 5 cas ignorés, 0 échec, essais de vraies fenêtres compris. L'aspect a été vu à 100 % ; les autres densités sont essayées par calcul, pas sur un écran réel. Aucun essai avec un lecteur d'écran.
+- Empreinte SHA-256 de `toutenpdf.exe` 0.2.0 : `093432140da8c340813db128e862e87d5d8f5980a268a34b6b80692264e5a639`.
+
+## 31 décembre 2026 — page d'accueil, dossier pour le service informatique, mesures
+
+- Le dépôt public s'appelle maintenant `alchidocs`. Le programme garde pour l'instant son ancien nom, `toutenpdf.exe`.
+- Nouvelle page d'accueil, avec trois captures d'écran et, pour chaque affirmation, la façon dont elle a été établie. L'ancien mode d'emploi complet n'est pas publié : il est en cours de vérification.
+- Nouveau [dossier pour le service informatique](docs/SERVICE-INFORMATIQUE.md) et [politique de sécurité](SECURITY.md) réécrite : ce que le programme lit et écrit, ses quatre modes, ses limites.
+- Mesures du jour, sous Windows 11, sur le commit public `4babd3d` : 874 réussites, 7 cas ignorés, 0 échec ; `go vet` et `govulncheck` sans alerte ; cinq compilations dans trois dossiers du même poste, même empreinte SHA-256 (`faddfdcd…be0d` pour `toutenpdf.exe` 0.1.0) ; aucune connexion TCP ni port UDP vus pendant la conversion de 41 images en ligne de commande.
+- Ce qui n'est pas fait : signature du programme, essai sous Windows 10, reproduction de la compilation sur un autre poste, mesure du réseau au double-clic et dans les autres modes.
+
+## 31 décembre 2026 — rangement plus sûr
+
+- Sous Windows, l'original reste verrouillé pendant toute la copie, puis il est retiré par ce même accès : personne ne peut l'écrire ni le remplacer entre-temps. Un fichier tenu par un programme qui interdit son retrait n'est pas copié pour rien.
+- Une page modifiée après sa lecture n'est plus rangée comme convertie. Après un rangement incomplet, les pages restantes sont toutes citées.
+- Un fichier temporaire impossible à retirer arrête les nouvelles tentatives, au lieu de laisser des copies s'accumuler.
+- Un disque qui change l'identité d'un fichier renommé ne rend plus chaque rangement incomplet (cas simulé).
+- Déplacements réels entre deux disques NTFS réussis. Limite connue : les [flux NTFS annexes](docs/UTILISATION.md) ne sont pas copiés.
+
+## 30 décembre 2026 — conservation des originaux renforcée
+
+- Après une copie vers un autre disque, l'original n'est retiré que si lui et la copie viennent d'être relus à l'identique et sont toujours les mêmes fichiers. Au moindre doute, les deux restent, et le rangement est annoncé incomplet, à vérifier à la main.
+- Nouveaux essais : original remplacé, complété, disparu, verrouillé ou changé en lien ; copie prise, remplacée ou modifiée pendant la relecture. Les déplacements entre disques restent simulés.
+- `go test -tags "noasm purego" ./...`, Go 1.27.5, Windows/amd64 : **853 réussites, 7 cas ignorés, 0 échec**, sous-tests inclus. Les nombres varient avec l'environnement et les options.
+
+## 30 décembre 2026 — essai local Windows/amd64
+
+Le 30 décembre 2026, `go test ./...` avec Go 1.27.5 et `GOFLAGS='-mod=readonly -v'` a donné **825 réussites, 12 cas ignorés, 0 échec**, sous-tests inclus. La [recette](docs/RECETTE.md) précise le comptage, les cas ignorés et la génération du WebP avec libwebp directement, sans FFmpeg.
+
+## 26 décembre 2026 — état source public, sans binaire
+
+Référence publique : [commit 4afd40b3](https://github.com/MallorieTP/alchidocs/commit/4afd40b3ffff0242adacb9023ae64819f130db62), arbre Git `0a1e2619875c5812cd7e7caf09ac336813c65d47`.
+
+- Sources MIT-0, génération de fixtures fictives, construction Go locale, instructions de laboratoire Docker limité PNG/JPEG.
+- Flux historique images vers PDF, catalogue consultatif ; reconstruction séparée de manifestes, sans moteur Office/OCR ni document protégé inclus.
+- Protection des déplacements sans remplacement, vérification de copie entre volumes, conservation des noms résiduels et arrêt si retrait indéterminé. [Marche à suivre](docs/UTILISATION.md), pas de reprise automatique ni garantie de sauvegarde.
+- [Licences](docs/LICENCES-ET-DISTRIBUTION.md), notices et politique de [signalement privé](SECURITY.md) ; aucune autorisation implicite de redistribution de binaires.
+
+### Traçabilité des preuves
+
+Le test d'usage JPEG fictif a produit une page avec source inchangée. Les [preuves Docker](docs/DOCKER-LOCAL.md) concernent des identifiants locaux d'images, respectivement 11/11 cas, pas des images distribuées.
+
+Vérification de correspondance des sources au 26/12/2026 : les **152 fichiers** `.go`, `go.mod`, `go.sum`, `Dockerfile`, `.dockerignore` et `scripts/qualifier_docker_batch.py` référencés dans les deux arbres (historique et public ci-dessus) ont des blobs Git identiques. La comparaison de l'ensemble des arbres a trouvé 156 fichiers publics identiques ; seules les différences de fichiers Markdown ont été relevées. Les identifiants Git restent distincts : il ne s'agit pas d'une réexécution des tests sur le commit public, ni d'une preuve de build bit à bit, ni d'une nouvelle qualification des notices. Les résultats restent attachés à leur environnement et date historiques. Pour requalifier le source cloné ou un nouveau build, utiliser les commandes des recettes, noter le commit/identifiant local exact et les échecs et limites.
+
+## Documentation en cours (sans changement de code)
+
+Carte développeur, procédure de contribution et modèles de signalement et de demande de fusion. Aucun moteur, dépendance, contrat, binaire ni licence modifié. La visibilité des modèles GitHub dépend de leur intégration à la branche par défaut ; leur présence en source ne prouve pas une CI, une protection ou une politique de fusion active.
