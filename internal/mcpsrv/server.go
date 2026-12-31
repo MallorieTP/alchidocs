@@ -24,6 +24,7 @@ const defaultOut = "PDF"
 
 // options sont les champs communs aux deux outils.
 type options struct {
+	OCR     bool   `json:"ocr,omitempty" jsonschema:"Texte cherchable, à vérifier sur l’image. Windows avec reconnaissance en français uniquement."`
 	Out     string `json:"out,omitempty" jsonschema:"Absolute path of the folder that receives the PDFs. Created if needed. Must differ from the source, done and errors folders. If omitted: the PDF sub-folder of the folder that holds the originals."`
 	Done    string `json:"done,omitempty" jsonschema:"Absolute path of the folder where converted originals are moved. If absent, they stay in place. Requires a server started with --root."`
 	Errors  string `json:"errors,omitempty" jsonschema:"Absolute path of the folder where unreadable or unsupported files are moved; with convert_folder, that means every other file of the folder, whatever its format. If absent, they stay in place. Requires a server started with --root."`
@@ -195,6 +196,7 @@ func (a allowed) convert(ctx context.Context, paths []string, dir string, filesO
 		Done:     o.Done,
 		Errors:   o.Errors,
 		Report:   o.Report,
+		OCR:      o.OCR,
 		Group:    o.Group == nil || *o.Group,
 		Check:    check, // un lien a pu être posé depuis, pendant que l'appel attendait son tour
 		PreCheck: check,

@@ -177,6 +177,7 @@ func TestFenetreLancement(t *testing.T) {
 			"Entrée : NOTE à traiter & co",
 			"", // aucun dossier sur un autre ordinateur
 			"Regrouper les fichiers du même nom en un seul PDF",
+			"Rendre le texte cherchable (OCR) — à vérifier sur l’image",
 			"Convertir", "Fermer",
 		}
 		if !slices.Equal(texts, want) {
@@ -185,7 +186,7 @@ func TestFenetreLancement(t *testing.T) {
 		t.Logf("contrôles : %q", texts)
 
 		var order []windows.HWND
-		for range 12 {
+		for range 13 {
 			var last uintptr
 			if len(order) > 0 {
 				last = uintptr(order[len(order)-1])
@@ -194,7 +195,7 @@ func TestFenetreLancement(t *testing.T) {
 			order = append(order, windows.HWND(next))
 		}
 		if tab := []windows.HWND{f.modeControl, f.rows[0].field, f.rows[0].change, f.rows[1].field, f.rows[1].change, f.rows[2].field,
-			f.rows[2].change, f.rows[3].field, f.rows[3].change, f.group, f.convert, f.close}; !slices.Equal(order, tab) {
+			f.rows[2].change, f.rows[3].field, f.rows[3].change, f.group, f.ocr, f.convert, f.close}; !slices.Equal(order, tab) {
 			t.Errorf("ordre de Tab %v, attendu %v", order, tab)
 		}
 
@@ -221,13 +222,13 @@ func TestFenetreLancement(t *testing.T) {
 				t.Fatal("conversion nouvelle acceptée")
 			}
 			formProc(f.hwnd, wmCommand, uintptr(idMode|cbnSelChange<<16), uintptr(f.modeControl))
-			if f.allowed || enabled(f.convert) || enabled(f.rows[0].change) || enabled(f.group) || !strings.Contains(windowText(f.modeNote), "Aucun fichier lu") {
+			if f.allowed || enabled(f.convert) || enabled(f.rows[0].change) || enabled(f.group) || enabled(f.ocr) || !strings.Contains(windowText(f.modeNote), "Aucun fichier lu") {
 				t.Fatalf("mode %d: refus incomplet", i)
 			}
 		}
 		procSendMessage.Call(uintptr(f.modeControl), cbSetCurSel, uintptr(legacyModeIndex), 0)
 		formProc(f.hwnd, wmCommand, uintptr(idMode|cbnSelChange<<16), uintptr(f.modeControl))
-		if !f.allowed || !enabled(f.convert) || !enabled(f.rows[0].change) || !enabled(f.group) {
+		if !f.allowed || !enabled(f.convert) || !enabled(f.rows[0].change) || !enabled(f.group) || !enabled(f.ocr) {
 			t.Fatal("la restauration du mode historique a perdu les contrôles")
 		}
 		post(f.hwnd, wmCommand, idClose)
@@ -237,11 +238,13 @@ func TestFenetreLancement(t *testing.T) {
 	})
 	t.Run("Convertir, sans regrouper", func(t *testing.T) {
 		f := open(t, initial)
+		post(f.ocr, 0x00F5, 0)
 		post(f.group, 0x00F5, 0) // BM_CLICK
 		post(f.convert, 0x00F5, 0)
 		chosen, proceed := f.run()
 		want := initial
 		want.Group = false
+		want.OCR = true
 		if !proceed || chosen != want {
 			t.Errorf("%+v, %v", chosen, proceed)
 		}

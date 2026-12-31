@@ -29,6 +29,7 @@ const (
 var variable = regexp.MustCompile(`%[\pL_][^%\s/\\]*%`)
 
 type Config struct {
+	OCR                   bool
 	In, Out, Done, Errors string
 	Report                string // fichier de suivi ; vide par défaut
 	Quality               imgload.Quality
@@ -143,7 +144,7 @@ func (f iniFile) parse(exeDir string, data []byte, c *Config) (at map[string]int
 		switch {
 		case !ok:
 			return bad("« %s » n'est pas de la forme clé = valeur.", short(line))
-		case folder == nil && key != "qualite":
+		case folder == nil && key != "qualite" && key != "ocr":
 			return bad("clé inconnue « %s ».", short(key))
 		case strings.Contains(value, `"`):
 			return bad("guillemet en trop dans la valeur.")
@@ -158,6 +159,11 @@ func (f iniFile) parse(exeDir string, data []byte, c *Config) (at map[string]int
 			return bad("le nom du fichier de suivi doit finir par .csv.")
 		case folder != nil:
 			*folder = resolve(exeDir, value)
+		case key == "ocr":
+			if value != "oui" && value != "non" {
+				return bad("le réglage ocr attend oui ou non.")
+			}
+			c.OCR = value == "oui"
 		case value == "allegee":
 			c.Quality = imgload.Light
 		case value == "originale":

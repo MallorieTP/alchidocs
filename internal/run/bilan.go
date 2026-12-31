@@ -29,6 +29,9 @@ func Bilan(r Result, outDir string) string {
 				sources = " : " + strings.Join(names, ", ")
 			}
 			line("  %s   (%d %s%s)", filepath.Base(m.PDF), m.Pages, plural(m.Pages, "page", "pages"), sources)
+			if m.OCR != nil {
+				line("    %s", m.OCR.String())
+			}
 		}
 	}
 	if n := len(r.Skipped); n > 0 {

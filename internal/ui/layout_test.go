@@ -36,7 +36,7 @@ func TestDisposition(t *testing.T) {
 					note: dpi.px(54), line: dpi.px(36), warnings: dpi.px(lines * 18), report: report,
 				}
 				l := layoutForm(m, 0)
-				controls := []position{l.modeName, l.mode, l.note, l.line, l.group, l.convert, l.close}
+				controls := []position{l.modeName, l.mode, l.note, l.line, l.group, l.ocr, l.convert, l.close}
 				for _, r := range l.rows {
 					controls = append(controls, r.name, r.field, r.change)
 					if r.name.x != l.modeName.x || r.field.x != l.mode.x || r.change.x+r.change.w != l.close.x+l.close.w {
@@ -75,7 +75,7 @@ func TestDispositionHauteurReduite(t *testing.T) {
 	if standard.height <= available || compact.height > available || compact.warnings.h != m.warnings || compact.line.h != m.line {
 		t.Fatalf("Le contenu ne tient pas dans %d pixels. Les hauteurs obtenues sont %d et %d.", available, standard.height, compact.height)
 	}
-	controls := []position{compact.modeName, compact.mode, compact.note, compact.report, compact.line, compact.warnings, compact.group, compact.convert, compact.close}
+	controls := []position{compact.modeName, compact.mode, compact.note, compact.report, compact.line, compact.warnings, compact.group, compact.ocr, compact.convert, compact.close}
 	for _, row := range compact.rows {
 		controls = append(controls, row.name, row.field, row.change)
 	}

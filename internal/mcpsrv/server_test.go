@@ -426,6 +426,9 @@ func TestSchemaOutFacultatif(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := map[string][]string{"convert_folder": {"in"}, "convert_files": {"files"}}[tool.Name]
+		if !strings.Contains(schema.Properties["ocr"].Description, "à vérifier") {
+			t.Errorf("%s : option OCR absente ou sans avertissement", tool.Name)
+		}
 		if !slices.Equal(schema.Required, want) {
 			t.Errorf("%s : required %v", tool.Name, schema.Required)
 		}

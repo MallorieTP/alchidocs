@@ -1,6 +1,6 @@
 # Alchidocs au poste de travail
 
-**Avis au 31 décembre 2026 — réserver aux essais sur fichiers fictifs générés.** Le programme est en développement, sans certification ni version publiée annoncée. La construction ne signe pas l’exécutable. Aucune validation sur documents réels, sensibles ou fournis par des tiers. Voir [la politique de sécurité](../SECURITY.md), [le journal du projet](../CHANGELOG.md) et [le script de construction](../build.ps1).
+**Avis au 31 décembre 2026 — réserver aux essais sur fichiers fictifs générés.** Le programme est en développement, sans certification ni version publiée annoncée. La construction ne signe pas l’exécutable. La mesure de reconnaissance sur factures ne vaut pas autorisation de traiter des documents réels, sensibles ou fournis par des tiers. Voir [la politique de sécurité](../SECURITY.md), [le journal du projet](../CHANGELOG.md) et [le script de construction](../build.ps1).
 
 ## Que fait-il ?
 
@@ -9,6 +9,49 @@
 - Au double-clic, il déplace aussi les originaux et peut ranger des fichiers sans rapport dans « Erreurs » (`cli/doubleclic.go`, `runOptions`, puis `run/run.go`, `Execute`).
 
 Les références courtes partent de [internal](../internal/). L’examen initial portait sur le programme principal à la révision `4babd3dc381430a664df2b820df849efee91995d`, avec Go 1.27.5 et les options `noasm purego`. Les chemins et les commandes ci-dessous ont été adaptés à la version 0.3.0. Les mesures citées restent celles de la révision initiale. Les essais cités ont été lus pour ce dossier. La suite complète a été lancée le même jour sur cette révision : 874 réussites, 7 cas ignorés, 0 échec.
+
+## Reconnaissance facultative en version 0.4.0
+
+### Qualifier un poste
+
+Microsoft réserve la prise en charge officielle de Windows.Media.Ocr aux applications de bureau ayant une identité de paquet. Alchidocs portable ne possède pas cette identité. La reconnaissance peut fonctionner sur votre poste, sans bénéficier de cette prise en charge officielle.
+
+Sur chaque poste cible, exécutez le programme avec le compte prévu, puis recommencez après une mise à jour du système ou une modification des règles de lancement.
+
+```powershell
+.\alchidocs.exe --diagnostic
+.\alchidocs.exe --diagnostic --json
+```
+
+Le diagnostic indique la version, le système et le plafond du programme. Il dessine « PLAN 4512 » en mémoire et transmet les pixels à l’auxiliaire. L’auxiliaire doit communiquer son plafond avant de recevoir les pixels. Si Windows lit « PLAN4512 », le diagnostic affiche « PLAN4512 » en texte et dans le champ `recognized` du JSON. Seule la comparaison ignore les espaces. Le délai accordé à cet essai est de 15 secondes, hors démarrage du programme. Aucun fichier utilisateur n’est nécessaire.
+
+| Code | Interprétation |
+|---|---|
+| 0 | Les deux plafonds sont posés et le texte est retrouvé. |
+| 1 | Le poste ne satisfait pas à l’essai. Laissez l’OCR désactivé. |
+| 2 | Vérifiez les arguments et la sortie de la commande. |
+
+En JSON, consultez `version`, `system`, `memory_capped` pour le processus principal, `ocr_available` pour le résultat de l’essai, `recognized` pour le texte lu et `reason` pour la cause de l’échec. La commande distingue notamment une langue française indisponible, un moteur absent ou non enregistré et une activation refusée avec son code Windows. Si le plafond principal manque, l’essai de lecture ne démarre pas. Si le contrôle initial échoue, la conversion continue sans OCR avec un avertissement (code 1 pour une conversion ponctuelle réussie avec avertissement). En cours de lot, une page en échec reste dans le PDF sans texte.
+
+### Ce que montrent les mesures
+
+Sur le [banc de pages fictives](../scripts/banc-ocr/), les trois champs cherchés ensemble ont été retrouvés sur 10 scans sur 10 à 150 et à 300 points par pouce, sur 10 photos nettes sur 10, sur 9 photos inclinées de 5° sur 10 et sur aucune des 10 photos très floues.
+
+Mesure privée du 31 décembre 2026, non rejouable par un tiers, faite sur un état du code antérieur aux dernières corrections de la version 0.4.0 (révision `8303b25` du dépôt de développement ; le départage des orientations a été retouché depuis) et non refaite depuis : sur 40 factures réelles, non publiées, transformées en images, le programme a retrouvé 163 montants sur 185 et 133 références sur 150 en scan, 165 montants sur 185 et 122 références sur 150 en photo penchée simulée. Un montant ou une référence compte comme retrouvé quand il figure tel quel, espaces mis à part, dans le texte extrait du PDF. Le banc de pages fictives, lui, est rejouable.
+
+Sur les scans, environ neuf références sur dix sont retrouvées. Une recherche qui ne trouve rien ne prouve pas l'absence.
+
+### Fonctionnement et limites
+
+Pour rendre le texte cherchable, le programme relance son propre fichier avec l’argument interne `ocr-auxiliaire`. Il vérifie d’abord la disponibilité du français. Il lance ensuite un processus par image. L’entrée standard transporte la largeur, la hauteur et les pixels en niveaux de gris. L’auxiliaire interroge Windows et écrit d’abord sur sa sortie standard le plafond du processus en octets (entier de 64 bits, octet faible en premier). Si ce nombre manque, vaut zéro ou dépasse 4 Gio, le parent n’envoie rien. En cas de succès, les mots, leurs rectangles et l’angle suivent en JSON. Le processus qui range les fichiers ne charge pas le moteur OCR. Voir [le protocole](../internal/ocr/process.go) et [l’appel Windows](../internal/ocr/winrt_windows.go).
+
+Seul le composant local `Windows.Media.Ocr` en `fr-FR` est utilisé. Alchidocs n’installe rien et n’envoie ni image ni texte sur le réseau pour cette lecture. Les mesures réseau antérieures ne couvrent pas ce mode. Contrôler les deux processus sur le poste cible, y compris les règles de lancement et de protection. Les dossiers partagés et les assistants conservent leurs effets habituels. Le texte invisible peut être copié et indexé comme tout autre contenu du PDF.
+
+Le plafond Windows de 4 Gio s’applique à chaque processus séparément. L’auxiliaire refuse de travailler si son plafond ne peut pas être posé. Le délai de 30 secondes par page commence avant le décodage pour la lecture. Il couvre la préparation en gris et l’auxiliaire, dont la réponse est limitée à 2 Mio. Le programme contrôle l’arrêt à chaque nouvelle demande de données et par bandes de 64 lignes. Une opération de décodage déjà engagée peut dépasser le délai avant le contrôle suivant. L’arrêt interrompt le processus auxiliaire. Celui-ci surveille aussi la fermeture de son entrée et la fin du processus parent. Il dispose de son propre délai de 35 secondes. La surveillance termine le PDF en cours puis s’arrête.
+
+Le programme conserve au plus 100 000 mots et 8 Mio de texte par document. Une page qui ferait dépasser l’une des limites est écartée de la lecture avec les suivantes. Le bilan distingue ces pages des pannes. Trois échecs de lecture consécutifs suspendent la reconnaissance pour le reste du lot. La surveillance conserve cette suspension pendant toute la série en attente, même si le travail est découpé en plusieurs lots internes. Elle démarre même sans le français et revérifie le moteur au début de la série suivante.
+
+La tentative de fabrication avec texte dispose de cinq minutes. En cas d’échec, la fabrication sans OCR retrouve le même délai que lors d’une conversion ordinaire, soit cinq minutes lorsque la limite des entrées est active ou que le document contient un PDF reçu. Ce second délai commence au moment du repli. Seul un échec de la conversion ordinaire peut conduire à écarter un original pour son contenu. L’annulation d’une conversion ponctuelle et les incidents de fichiers qui exigent un contrôle manuel conservent leurs règles. Un avertissement peut donner le code de sortie 1 même si le PDF est créé.
 
 ## De quoi a-t-il besoin ?
 
@@ -48,11 +91,11 @@ Pour un essai limité au double-clic, interdire les autres lancements, les assis
 
 ## Ce que montre la lecture du code
 
-**Aucune connexion Internet initiée par l’application n’a été identifiée. Une première mesure, partielle, a été faite le 31 décembre 2026.** En ligne de commande, 41 images ont été converties en 43 secondes ; 60 relevés des connexions TCP et des ports UDP du processus (`Get-NetTCPConnection` et `Get-NetUDPEndpoint`) n’ont rien montré. Cette mesure ne couvre ni le double-clic, ni MCP, ni la surveillance, ni les recherches de noms : la mesure complète décrite plus bas reste à faire sur le poste cible. La lecture des imports et `go list -deps -tags "noasm purego" ./cmd/alchidocs` recensent 324 paquets sous Windows et 323 sous Linux x64, dont 14 propres au projet dans chaque cas. Cet inventaire ne dit pas quelles fonctions restent dans un binaire donné.
+**Aucune connexion Internet initiée par l’application n’a été identifiée. Une première mesure, partielle, a été faite le 31 décembre 2026.** En ligne de commande, 41 images ont été converties en 43 secondes ; 60 relevés des connexions TCP et des ports UDP du processus (`Get-NetTCPConnection` et `Get-NetUDPEndpoint`) n’ont rien montré. Cette mesure ne couvre ni le double-clic, ni MCP, ni la surveillance, ni les recherches de noms : la mesure complète décrite plus bas reste à faire sur le poste cible. Pour la révision initiale, la lecture des imports et `go list -deps -tags "noasm purego" ./cmd/alchidocs` recensent 324 paquets sous Windows et 323 sous Linux x64, dont 14 propres au projet dans chaque cas. Cet inventaire ne dit pas quelles fonctions restent dans un binaire donné.
 
 - **Réseau.** Aucun import direct de `net` ou `net/http` dans les paquets applicatifs de cette commande. Go initialise Winsock (`net/fd_windows.go`, `init`). Le SDK MCP propose HTTP et OAuth, mais `mcpsrv/server.go`, `Run`, choisit uniquement l’entrée et la sortie standard. Dans pdfcpu, les fonctions de chargement d’images distantes, de révocation de certificats et de contrôle de liens existent (`primitives/imageBox.go`, `sign/revocate.go`, `validate/xReftable.go`). Aucun appel distant trouvé dans le parcours de `pdfout/build.go`, `Build`. Sa fonction `configuration` impose `Offline=true` et `ValidateLinks=false`. Les essais `TestBuildSansReseau` et `TestVerrousDuReseau` interceptent les recherches de noms pour un PDF contenant un lien.
 - **Registre et environnement.** Aucun réglage applicatif dans le registre ni écriture directe trouvée. Go peut lire les fuseaux horaires et les associations de fichiers (`time/zoneinfo_windows.go`, `initLocal`, et `mime/type_windows.go`, `initMimeWindows`). Le profil dépend de l’environnement. Le fichier INI refuse les variables dans les chemins (`config/ini.go`, `parse`). Go et ses bibliothèques consultent aussi des variables, notamment `GOMEMLIMIT`, `GODEBUG`, `MCPGODEBUG` et `JSONSCHEMAGODEBUG` (Go `runtime/mgcpacer.go` et `runtime/proc.go`, SDK `internal/mcpgodebug`, `jsonschema/infer.go`). `pdfout/build.go`, `init`, désactive le dossier de configuration de pdfcpu.
-- **Programmes et privilèges.** Aucun lancement externe ni demande d’élévation trouvé dans cette commande. Les usages directs de `syscall` concernent les fichiers, les erreurs système et les signaux (`plainfile/open_*.go`, `run/move_*.go`, `run/noreplace.go`, `run/run.go`, `watch/signal_*.go`). Le SDK importe `os/exec` pour `CommandTransport` (`mcp/cmd.go`), non sélectionné ici. La commande distincte `cmd/alchidocs-batch` lance le convertisseur (`batch`) et le générateur `scripts/fixtures` lance FFmpeg (`main`). Ne pas les confondre avec l’application.
+- **Programmes et privilèges.** Le mode OCR lance le même exécutable sans demander d’élévation. En dehors des appels à Windows pour la reconnaissance, le contrôle du plafond et la surveillance du parent, les usages de `syscall` concernent les fichiers, les erreurs système et les signaux (`plainfile/open_*.go`, `run/move_*.go`, `run/noreplace.go`, `run/run.go`, `watch/signal_*.go`). Le SDK importe `os/exec` pour `CommandTransport` (`mcp/cmd.go`), non sélectionné ici. La commande distincte `cmd/alchidocs-batch` lance le convertisseur (`batch`) et le générateur `scripts/fixtures` lance FFmpeg (`main`). Ne pas les confondre avec l’application.
 - **Originaux.** Le rangement renomme le fichier ou le copie puis **supprime le fichier de départ** après relecture et comparaison SHA-256. Si le résultat est incertain, arrêter toute relance et contrôler les deux emplacements. Une copie déjà publiée peut subsister. Voir `run/files.go`, `moveInto` et `copyThenRemove`, et `TestResidualStopsRemainingBatch`.
 
 **Mesure à faire sur le poste.** Dans un environnement isolé, relever l’empreinte du fichier. Activer la journalisation des connexions autorisées et refusées, des recherches DNS et des ports en écoute avant le lancement. Relever le numéro du processus. Comparer le repos, le démarrage, une conversion fictive et la fermeture. Répéter pour chaque mode envisagé, avec un client local pour MCP. Distinguer le programme, Windows, l’antivirus et la synchronisation. Conserver les horaires et les résultats. Examiner toute tentative inexpliquée avant accord.

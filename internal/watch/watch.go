@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"alchidocs/internal/ocr"
 	"alchidocs/internal/plainfile"
 	"alchidocs/internal/run"
 )
@@ -419,6 +420,9 @@ func (w *watcher) look(ctx context.Context) {
 	start := w.now()
 	if !w.more {
 		w.round = start
+		if w.Options.OCR {
+			w.Options.OCRBatch = &ocr.Batch{}
+		}
 		clear(w.tried)
 	}
 	w.more = false
@@ -666,6 +670,9 @@ func (w *watcher) record(res run.Result) {
 	add := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
 
 	for _, m := range res.Made {
+		if m.OCR != nil {
+			add("%s — %s", filepath.Base(m.PDF), m.OCR.String())
+		}
 		for _, path := range m.Sources {
 			delete(w.files, path) // le même nom peut revenir : ce sera un nouveau fichier
 			if _, ok := w.left[path]; ok {

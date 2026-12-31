@@ -52,7 +52,7 @@ func TestMainWatch(t *testing.T) {
 	if code, stdout, stderr := call(t, root, base...); code != 0 || stdout != "" || stderr != "" {
 		t.Errorf("code %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
-	code, _, stderr := call(t, root, append(base, "--every", "5", "--settle=0", "--log", "j.txt", "--report", "s.csv", "--group", "no", "--quality", "original")...)
+	code, _, stderr := call(t, root, append(base, "--ocr", "--every", "5", "--settle=0", "--log", "j.txt", "--report", "s.csv", "--group", "no", "--quality", "original")...)
 	if code != 0 || len(*got) != 2 {
 		t.Fatalf("code %d, stderr %q, %d appels", code, stderr, len(*got))
 	}
@@ -60,11 +60,11 @@ func TestMainWatch(t *testing.T) {
 	c := (*got)[0]
 	if c.Every != 30*time.Second || c.Settle != 2*time.Minute || c.Version != Version || c.Stdout == nil ||
 		len(c.Options.In) != 1 || c.Options.In[0] != in || c.Options.Out != out || c.Options.Done != done || c.Options.Errors != errs ||
-		!c.Options.Group || c.Options.Log != "" || c.Options.Report != "" {
+		c.Options.OCR || !c.Options.Group || c.Options.Log != "" || c.Options.Report != "" {
 		t.Errorf("par défaut : %+v", c)
 	}
 	if c = (*got)[1]; c.Every != 5*time.Second || c.Settle != 0 || c.Options.Log != "j.txt" || c.Options.Report != "s.csv" ||
-		c.Options.Group || c.Options.Quality != imgload.Original {
+		!c.Options.OCR || c.Options.Group || c.Options.Quality != imgload.Original {
 		t.Errorf("avec options : %+v", c)
 	}
 }

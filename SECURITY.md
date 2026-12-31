@@ -4,6 +4,12 @@
 
 **Utilisez uniquement les fichiers fictifs générés pour les essais.** Ne traitez aucun document sensible ou fourni par un tiers. Ne donnez pas accès à des agents distants et ne surveillez aucun dossier de travail. Ne contournez aucun refus lié au format, aux droits ou au chiffrement. Les conversions expérimentales du [catalogue](internal/conversion/registry.go) restent désactivées. Le prototype protégé n’est pas distribué ici.
 
+## Reconnaissance de texte sous Windows
+
+Microsoft réserve la prise en charge officielle de Windows.Media.Ocr aux applications de bureau ayant une identité de paquet. Alchidocs portable ne possède pas cette identité. La reconnaissance peut fonctionner sur votre poste, sans bénéficier de cette prise en charge officielle. Qualifiez chaque poste avec `.\alchidocs.exe --diagnostic` avant usage et après une mise à jour de Windows. La commande fabrique son image en mémoire. Un succès sur cette image ne garantit ni la qualité des lectures suivantes ni la confidentialité du texte ajouté, qui peut être copié et indexé.
+
+Si le diagnostic échoue, laissez l’OCR désactivé. Si le moteur ou le français manque, la conversion continue sans texte avec un avertissement. Consultez le [guide du service informatique](docs/SERVICE-INFORMATIQUE.md).
+
 ## Signaler un défaut
 
 1. Utilisez le canal privé de signalement de vulnérabilités du dépôt s’il est proposé. Sa disponibilité n’est pas confirmée. À défaut, demandez à l’équipe de maintenance un moyen de contact privé avant d’envoyer les éléments.

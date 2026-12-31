@@ -17,6 +17,7 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 
 	"alchidocs/internal/imgload"
+	"alchidocs/internal/ocr"
 )
 
 // Image entière, centrée, ajustée au plus grand sur la page A4 (L ou P).
@@ -32,6 +33,7 @@ func init() {
 
 // Source est une image (Pages) ou un PDF reçu (PDF) ; un seul champ est rempli.
 type Source struct {
+	Text  []ocr.Result
 	Pages []imgload.Page // pour une image
 	PDF   []byte         // pour un PDF reçu
 }
@@ -124,13 +126,19 @@ func Build(ctx context.Context, sources []Source, w io.Writer) (int, error) {
 			parts = append(parts, part{s.PDF, i})
 			continue
 		}
-		for _, p := range s.Pages {
+		for j, p := range s.Pages {
 			page, err := imagePDF(ctx, p, conf)
 			if err != nil && overLimit(err) {
 				return 0, fmt.Errorf("%w : %w", ErrTooBig, err)
 			}
 			if err != nil {
 				return 0, fmt.Errorf("mise en page d'une image : %w", err)
+			}
+			if j < len(s.Text) && len(s.Text[j].Words) > 0 {
+				page, err = withText(ctx, page, p, s.Text[j])
+				if err != nil {
+					return 0, err
+				}
 			}
 			total++
 			parts = append(parts, part{page, i})

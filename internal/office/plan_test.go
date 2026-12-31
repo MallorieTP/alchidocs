@@ -61,7 +61,7 @@ func TestSafeSubset(t *testing.T) {
 		{"a.odt", zipData(t, [][2]string{{"mimetype", "application/vnd.oasis.opendocument.text"}, {"content.xml", "<document><p>Échéance</p></document>"}})},
 		{"a.txt", []byte("Échéance fictive")},
 		{"a.rtf", []byte(`{\rtf1\ansi Test}`)},
-		{"a.csv", []byte("Nom,Palettes\nFictif,12\n")},
+		{"a.csv", []byte("Nom,Articles\nFictif,12\n")},
 	}
 	for _, c := range cases {
 		if _, e := Preflight(c.name, c.data); e != nil {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"alchidocs/internal/conversion"
 	"alchidocs/internal/imgload"
 	"alchidocs/internal/mcpsrv"
+	"alchidocs/internal/ocr"
 	"alchidocs/internal/run"
 	"alchidocs/internal/watch"
 )
@@ -56,11 +58,13 @@ Options :
   --group yes|no            regrouper les fichiers du même nom (yes par défaut)
   --quality light|original  images allégées (light par défaut) ou d'origine
   --allow-pdf               accepter explicitement les PDF reçus (non nettoyés) ; sinon laissés en place
+  --ocr                     texte cherchable, à vérifier sur l’image (Windows français)
   --json                    résultat en JSON
   --version                 version
   --help                    cette aide
 
 Consultation sans ouvrir ni convertir de fichier :
+  --diagnostic [--json]     vérifier la mémoire et essayer l’OCR sur une image fictive
   --capabilities            catalogue JSON, capacités et limites
   --plan <entree> <sortie> <pdf|visual|text|editable>
                             plan sur formats déclarés ; 0 route historique, 1 bloquée, 2 inconnue
@@ -74,7 +78,7 @@ Avec --watch seulement :
 type options struct {
 	in                                        []string
 	out, done, errors, report, group, quality string
-	json, version, help, allowPDF             bool
+	json, version, help, ocr, allowPDF        bool
 
 	watch, stop        bool
 	every, settle, log string
@@ -90,7 +94,7 @@ func parse(args []string) (options, error) {
 		}
 		name, value, joined := strings.Cut(args[i], "=")
 
-		if flag := map[string]*bool{"--json": &o.json, "--version": &o.version, "--help": &o.help, "--watch": &o.watch, "--stop": &o.stop, "--allow-pdf": &o.allowPDF}[name]; flag != nil {
+		if flag := map[string]*bool{"--ocr": &o.ocr, "--json": &o.json, "--version": &o.version, "--help": &o.help, "--watch": &o.watch, "--stop": &o.stop, "--allow-pdf": &o.allowPDF}[name]; flag != nil {
 			if joined {
 				return o, fmt.Errorf("L'option %s ne prend pas de valeur.", name)
 			}
@@ -187,6 +191,25 @@ func isOption(arg string) bool {
 // programme ; userDir, celui des réglages de la personne, vide s'il est inconnu ; d, les
 // fenêtres (nil : aucune, tout s'écrit sur stdout).
 func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Display) int {
+	if len(args) == 1 && args[0] == ocr.Command {
+		if err := ocr.Serve(os.Stdin, stdout, MemoryCapped); err != nil {
+			fmt.Fprintln(stderr, err)
+			if errors.Is(err, ocr.ErrNoCap) {
+				return 4
+			}
+			if errors.Is(err, ocr.Unavailable) {
+				return 3
+			}
+			return 2
+		}
+		return 0
+	}
+	if slices.Contains(args, "--diagnostic") {
+		if len(args) != 1 && !(len(args) == 2 && slices.Contains(args, "--json")) {
+			return fail(stderr, errors.New("Seule l’option --json peut accompagner --diagnostic."))
+		}
+		return diagnostic(stdout, len(args) == 2)
+	}
 	if handled, code := conversion.HandleCLI(args, stdout, stderr); handled {
 		return code
 	}
@@ -201,7 +224,7 @@ func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Dis
 		}
 		return 0
 	case DoubleClick:
-		return doubleClick(args, exeDir, userDir, stdout, d)
+		return doubleClick(args, exeDir, userDir, stdout, d, runtime.GOOS)
 	}
 
 	o, err := parse(args)
@@ -286,7 +309,7 @@ func checkWatch(o options) error {
 	case o.allowPDF && (o.watch || o.stop):
 		return errors.New("--allow-pdf est réservé à une conversion CLI ponctuelle.")
 	case o.stop:
-		if len(o.in) != 1 || o.json || o.out+o.done+o.errors+o.report+o.group+o.quality+o.every+o.settle+o.log != "" {
+		if len(o.in) != 1 || o.ocr || o.json || o.out+o.done+o.errors+o.report+o.group+o.quality+o.every+o.settle+o.log != "" {
 			return errors.New("L'option --stop ne va qu'avec --in, une seule fois.")
 		}
 	case o.watch:
@@ -363,6 +386,7 @@ func settings(o options) (run.Options, error) {
 		Done:        o.done,
 		Errors:      o.errors,
 		Report:      o.report,
+		OCR:         o.ocr,
 		Group:       o.group != "no",
 		Quality:     imgload.Light,
 		ImagesOnly:  !o.allowPDF,

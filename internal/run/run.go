@@ -19,18 +19,22 @@ import (
 
 	"alchidocs/internal/group"
 	"alchidocs/internal/imgload"
+	"alchidocs/internal/ocr"
 	"alchidocs/internal/pdfout"
 	"alchidocs/internal/plainfile"
 )
 
 type Options struct {
-	In      []string // un dossier (non parcouru en profondeur) ou des fichiers
-	Out     string   // obligatoire
-	Done    string   // « Traités » ; vide = les originaux restent en place
-	Errors  string   // « Erreurs » ; vide = les fichiers non convertis restent en place
-	Report  string   // fichier de suivi (CSV) ; vide = aucun
-	Group   bool
-	Quality imgload.Quality
+	OCR      bool
+	reader   pageReader
+	OCRBatch *ocr.Batch // Partagé entre les découpages d’une même série en surveillance.
+	In       []string   // un dossier (non parcouru en profondeur) ou des fichiers
+	Out      string     // obligatoire
+	Done     string     // « Traités » ; vide = les originaux restent en place
+	Errors   string     // « Erreurs » ; vide = les fichiers non convertis restent en place
+	Report   string     // fichier de suivi (CSV) ; vide = aucun
+	Group    bool
+	Quality  imgload.Quality
 	// ImagesOnly leaves received PDFs untouched; no decoder or mover sees them.
 	ImagesOnly bool
 	// LimitInputs bounds directory enumeration (including ignored entries).
@@ -105,6 +109,7 @@ type Entry struct {
 }
 
 type Made struct {
+	OCR     *Reading `json:"ocr,omitempty"`
 	PDF     string   `json:"pdf"` // chemin complet
 	Pages   int      `json:"pages"`
 	Sources []string `json:"sources"` // chemins d'origine, dans l'ordre des pages
@@ -297,6 +302,17 @@ func Execute(ctx context.Context, o Options) (Result, error) {
 	if ctx.Err() != nil {
 		return res, ErrInterrupted
 	}
+	if o.OCR {
+		if o.OCRBatch == nil {
+			o.OCRBatch = &ocr.Batch{}
+		}
+		if err := o.OCRBatch.Start(ctx); ctx.Err() != nil {
+			return res, ErrInterrupted
+		} else if err != nil {
+			res.Warnings = append(res.Warnings, err.Error()+". Conversion sans OCR pour ce lot.")
+		}
+		o.reader = o.OCRBatch
+	}
 	start := now()
 	if o.PreCheck != nil {
 		if err := o.PreCheck(); err != nil {
@@ -329,10 +345,6 @@ func Execute(ctx context.Context, o Options) (Result, error) {
 		o.Progress(0, total)
 	}
 
-	docCtx := ctx
-	if o.Finish {
-		docCtx = context.WithoutCancel(ctx)
-	}
 	for _, f := range folders {
 		var names []string
 		for _, name := range f.names {
@@ -363,7 +375,7 @@ func Execute(ctx context.Context, o Options) (Result, error) {
 				if o.Begin != nil {
 					o.Begin(f.entries(g.Files))
 				}
-				res.document(docCtx, o, f.dir, g)
+				res.document(ctx, o, f.dir, g)
 				if o.End != nil {
 					o.End()
 				}
@@ -1127,12 +1139,47 @@ func (r *Result) convert(ctx context.Context, o Options, dir string, g group.Gro
 		return
 	}
 
-	limited, cancel := ctx, context.CancelFunc(func() {})
-	if o.LimitInputs || slices.ContainsFunc(sources, func(s pdfout.Source) bool { return s.PDF != nil }) {
-		limited, cancel = context.WithTimeout(ctx, maxBuild)
+	reading := r.recognize(ctx, o.reader, sources)
+	// L'arrêt interrompt aussi l'ajout du texte. Seule la fabrication
+	// indispensable du document en cours peut continuer en surveillance.
+	optional := ctx
+	if o.Finish {
+		ctx = context.WithoutCancel(ctx)
 	}
-	defer cancel()
-	tmp, pages, err := writeTemp(limited, o.Out, sources)
+	var tmp string
+	var pages int
+	var err error
+	withText := reading != nil && reading.Read > 0
+	if withText {
+		attempt, cancel := context.WithTimeout(optional, maxBuild)
+		tmp, pages, err = writeTemp(attempt, o.Out, sources)
+		cancel()
+		if err != nil && !needsReview(err) && ctx.Err() == nil {
+			for i := range sources {
+				sources[i].Text = nil
+			}
+			reading.InsertFailed = reading.Read
+			reading.Failed += reading.InsertFailed
+			reading.Read, reading.Partial = 0, 0
+			reading.Reason = "ajout du texte impossible"
+			var cause pdfout.TextError
+			if errors.As(err, &cause) {
+				reading.Reason += " (" + cause.Error() + ")"
+			}
+			r.Warnings = append(r.Warnings, g.Name+".pdf : "+reading.Reason+". Nouvelle tentative sans reconnaissance.")
+			withText = false
+		}
+	}
+	limited := ctx
+	if !withText {
+		// Le délai normal ne commence qu'ici. Lui seul peut désigner une source en erreur.
+		if o.LimitInputs || slices.ContainsFunc(sources, func(s pdfout.Source) bool { return s.PDF != nil }) {
+			var cancel context.CancelFunc
+			limited, cancel = context.WithTimeout(ctx, maxBuild)
+			defer cancel()
+		}
+		tmp, pages, err = writeTemp(limited, o.Out, sources)
+	}
 	var pdf string
 	if err == nil {
 		// La fabrication peut durer : le PDF ne doit pas être publié si un original
@@ -1188,7 +1235,10 @@ func (r *Result) convert(ctx context.Context, o Options, dir string, g group.Gro
 		return
 	}
 
-	r.Made = append(r.Made, Made{PDF: pdf, Pages: pages, Sources: paths})
+	if reading != nil {
+		reading.setNotice()
+	}
+	r.Made = append(r.Made, Made{OCR: reading, PDF: pdf, Pages: pages, Sources: paths})
 	if o.Done == "" {
 		return
 	}

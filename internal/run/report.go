@@ -41,7 +41,7 @@ func (r *Result) report(o Options, start time.Time) {
 	var rows [][]string
 	for _, m := range r.Made {
 		for _, source := range m.Sources {
-			rows = append(rows, []string{date, "converti", source, m.PDF, strconv.Itoa(m.Pages), ""})
+			rows = append(rows, []string{date, "converti", source, m.PDF, strconv.Itoa(m.Pages), m.OCR.String()})
 		}
 	}
 	for _, s := range r.Skipped {

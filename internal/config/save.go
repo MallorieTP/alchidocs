@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-// Save écrit les quatre dossiers de c dans le fichier personnel, celui de userDir, créé
+// Save écrit les quatre dossiers et le choix OCR de c dans le fichier personnel, celui de userDir, créé
 // au besoin ; les autres réglages de c ne sont pas regardés. Si c.In est vide, l'entrée
 // n'est pas écrite. Un dossier placé dans celui du programme est écrit en chemin
-// relatif : l'ensemble peut être déplacé. Seules les lignes des dossiers qui ne sont
+// relatif : l'ensemble peut être déplacé. Seules les lignes des dossiers et du choix OCR qui ne sont
 // plus ceux que rend Load sont réécrites, les clés absentes sont ajoutées à la fin ;
 // sans changement, rien n'est écrit ni créé (changed est faux).
 func Save(exeDir, userDir string, c Config) (changed bool, err error) {
@@ -42,17 +42,23 @@ func Save(exeDir, userDir string, c Config) (changed bool, err error) {
 	}
 	lines := strings.Split(text, "\n")
 	var missing strings.Builder
+	choice := map[bool]string{true: "oui", false: "non"}
 	for _, f := range []struct{ key, before, after string }{
 		{"entree", old.In, c.In},
 		{"sortie", old.Out, c.Out},
 		{"traites", old.Done, c.Done},
 		{"erreurs", old.Errors, c.Errors},
+		{"ocr", choice[old.OCR], choice[c.OCR]},
 	} {
 		if strings.EqualFold(f.before, f.after) {
 			continue
 		}
 		changed = true
-		line := f.key + " = " + relative(exeDir, f.after)
+		value := f.after
+		if f.key != "ocr" {
+			value = relative(exeDir, value)
+		}
+		line := f.key + " = " + value
 		i, found := at[f.key]
 		switch {
 		case !found:
@@ -82,7 +88,7 @@ func Save(exeDir, userDir string, c Config) (changed bool, err error) {
 	if _, err := user.parse(exeDir, []byte(text), &again); err != nil {
 		return false, err
 	}
-	if !slices.EqualFunc([]string{again.In, again.Out, again.Done, again.Errors},
+	if again.OCR != c.OCR || !slices.EqualFunc([]string{again.In, again.Out, again.Done, again.Errors},
 		[]string{c.In, c.Out, c.Done, c.Errors}, strings.EqualFold) {
 		return false, fmt.Errorf("Un nom de dossier ne peut pas être écrit dans %s.", fileName)
 	}

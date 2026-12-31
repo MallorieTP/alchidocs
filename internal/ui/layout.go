@@ -12,10 +12,10 @@ type position struct{ x, y, w, h int32 }
 type rowLayout struct{ name, field, change position }
 
 type formLayout struct {
-	width, height                                 int32
-	modeName, mode, note                          position
-	rows                                          [4]rowLayout
-	report, line, warnings, group, convert, close position
+	width, height                                      int32
+	modeName, mode, note                               position
+	rows                                               [4]rowLayout
+	report, line, warnings, group, ocr, convert, close position
 }
 
 // Les mesures de la police sont déjà en pixels de l'écran cible.
@@ -35,7 +35,7 @@ func (m formMetrics) contentWidth() int32 {
 func layoutForm(m formMetrics, available int32) formLayout {
 	l := arrangeForm(m, 20, 8, 14)
 	if available > 0 && l.height > available {
-		return arrangeForm(m, 12, 6, 10)
+		return arrangeForm(m, 12, 5, 10)
 	}
 	return l
 }
@@ -76,7 +76,9 @@ func arrangeForm(m formMetrics, verticalMargin, spacing, padding int32) formLayo
 		y += m.warnings + gap
 	}
 	l.group = position{margin, y, content, m.text + px(6)}
-	y += l.group.h + px(verticalMargin)
+	y += l.group.h + gap
+	l.ocr = position{margin, y, content, l.group.h}
+	y += l.ocr.h + px(verticalMargin)
 	l.close = position{right - px(96), y, px(96), button}
 	l.convert = position{l.close.x - gap - px(128), y, px(128), button}
 	l.height = y + button + px(verticalMargin)

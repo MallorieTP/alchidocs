@@ -34,9 +34,9 @@ func TestLibreOfficeSynthetic(t *testing.T) {
 		name, body string
 		markers    []string
 	}{
-		{"fictif-txt.txt", "ALPHA123 FICTIF\nÉchéance décembre\nPalettes : 12\n", []string{"ALPHA123", "FICTIF", "12"}},
-		{"fictif-rtf.rtf", `{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0 Liberation Sans;}}\fs36 ALPHA123 FICTIF\par \u201?ch\u233?ance d\u233?cembre\par Palettes : 12\par}`, []string{"ALPHA123", "FICTIF", "12"}},
-		{"fictif-csv.csv", "Code,Échéance,Palettes\nALPHA123,FICTIF,12\nBETA456,Retour,10\n", []string{"ALPHA123", "FICTIF", "12", "10"}},
+		{"fictif-txt.txt", "ALPHA123 FICTIF\nÉchéance décembre\nArticles : 12\n", []string{"ALPHA123", "FICTIF", "12"}},
+		{"fictif-rtf.rtf", `{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0 Liberation Sans;}}\fs36 ALPHA123 FICTIF\par \u201?ch\u233?ance d\u233?cembre\par Articles : 12\par}`, []string{"ALPHA123", "FICTIF", "12"}},
+		{"fictif-csv.csv", "Code,Échéance,Articles\nALPHA123,FICTIF,12\nBETA456,Retour,10\n", []string{"ALPHA123", "FICTIF", "12", "10"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

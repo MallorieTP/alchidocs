@@ -60,9 +60,10 @@ const (
 	cbSetCurSel  = 0x014E
 	cbnSelChange = 1
 	waInactive   = 0
-	idConvert    = 1   // IDOK : IsDialogMessage l'envoie pour Entrée
-	idClose      = 2   // IDCANCEL : et celui-ci pour Échap
-	idMode       = 11  // sélecteur natif de conversion
+	idConvert    = 1  // IDOK : IsDialogMessage l'envoie pour Entrée
+	idClose      = 2  // IDCANCEL : et celui-ci pour Échap
+	idMode       = 11 // sélecteur natif de conversion
+	idOCR        = 12
 	idGroup      = 10  // la case à cocher
 	idChange     = 100 // « Changer… » de la première ligne, puis 101, 102, 103
 	lowWordMask  = 0xFFFF
@@ -89,18 +90,18 @@ type browseInfo struct {
 
 // formWindow est la fenêtre de lancement. Elle vit sur le thread de ShowForm.
 type formWindow struct {
-	hwnd                            windows.HWND
-	rows                            [4]formRow
-	line, group, convert, close     windows.HWND
-	modeName, modeControl, modeNote windows.HWND
-	modes                           []nativeMode
-	modeIndex                       int
-	warnings                        windows.HWND // dossiers placés sur un autre ordinateur
-	focus                           windows.HWND // contrôle à retrouver quand la fenêtre redevient active
-	report                          windows.HWND
-	font                            messageFont
-	dpi                             density
-	lineText, warningText           string
+	hwnd                             windows.HWND
+	rows                             [4]formRow
+	line, group, ocr, convert, close windows.HWND
+	modeName, modeControl, modeNote  windows.HWND
+	modes                            []nativeMode
+	modeIndex                        int
+	warnings                         windows.HWND // dossiers placés sur un autre ordinateur
+	focus                            windows.HWND // contrôle à retrouver quand la fenêtre redevient active
+	report                           windows.HWND
+	font                             messageFont
+	dpi                              density
+	lineText, warningText            string
 
 	form    cli.Form
 	check   func(cli.Form) (string, bool)
@@ -211,14 +212,18 @@ func (f *formWindow) create() bool {
 	f.line = createControl("STATIC", "", ssNoPrefix|ssEditControl, f.hwnd, 0)
 	f.warnings = createControl("STATIC", "", ssNoPrefix|ssEditControl, f.hwnd, 0)
 	f.group = createControl("BUTTON", "Regrouper les fichiers du même nom en un seul PDF", wsTabStop|bsAutoCheckBox, f.hwnd, idGroup)
+	f.ocr = createControl("BUTTON", "Rendre le texte cherchable (OCR) — à vérifier sur l’image", wsTabStop|bsAutoCheckBox, f.hwnd, idOCR)
 	f.convert = createControl("BUTTON", "Convertir", wsTabStop|bsDefPushButton, f.hwnd, idConvert)
 	f.close = createControl("BUTTON", "Fermer", wsTabStop, f.hwnd, idClose)
-	if f.line == 0 || f.warnings == 0 || f.group == 0 || f.convert == 0 || f.close == 0 {
+	if f.line == 0 || f.warnings == 0 || f.ocr == 0 || f.group == 0 || f.convert == 0 || f.close == 0 {
 		return false
 	}
 
 	if f.form.Dropped {
 		enable(f.rows[0].change, false)
+	}
+	if f.form.OCR {
+		procSendMessage.Call(uintptr(f.ocr), bmSetCheck, bstChecked, 0)
 	}
 	if f.form.Group {
 		procSendMessage.Call(uintptr(f.group), bmSetCheck, bstChecked, 0)
@@ -273,6 +278,8 @@ func (f *formWindow) end(proceed bool) {
 	f.ended, f.proceed = true, proceed && f.allowed && f.legacySelected()
 	checked, _, _ := procSendMessage.Call(uintptr(f.group), bmGetCheck, 0, 0)
 	f.form.Group = checked == bstChecked
+	checked, _, _ = procSendMessage.Call(uintptr(f.ocr), bmGetCheck, 0, 0)
+	f.form.OCR = checked == bstChecked
 	procPostQuitMessage.Call(0)
 }
 
@@ -335,6 +342,7 @@ func (f *formWindow) update(initial bool) {
 		enable(r.change, legacy && !(i == 0 && f.form.Dropped))
 	}
 	enable(f.group, legacy)
+	enable(f.ocr, legacy)
 	line, ok := f.evaluateForm()
 	f.allowed = ok
 	f.lineText = line
@@ -397,6 +405,7 @@ func (f *formWindow) arrange(initial bool, suggested uintptr) {
 	font.place(f.line, l.line)
 	font.place(f.warnings, l.warnings)
 	font.place(f.group, l.group)
+	font.place(f.ocr, l.ocr)
 	font.place(f.convert, l.convert)
 	font.place(f.close, l.close)
 	frame.place(f.hwnd, l.width, l.height, initial)

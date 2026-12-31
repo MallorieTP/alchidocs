@@ -22,7 +22,7 @@ if ((Get-FileHash essai-entree/petit.jpg -Algorithm SHA256).Hash -ne $avant) { t
 Get-ChildItem essai-sortie -File
 ```
 
-Linux 64 bits, après compilation locale avec `go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.3.0" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
+Linux 64 bits, après compilation locale avec `go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.4.0" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
 
 ```sh
 set -e
@@ -35,6 +35,32 @@ ls essai-sortie
 ```
 
 Si la commande termine avec une erreur, **arrêter la recette** et lire le bilan avant de relancer. Le PDF neuf doit contenir une page du motif fictif. Sans `--done` ni `--errors`, la commande CLI ne demande pas le rangement des originaux. Ne pas utiliser le double-clic, le glisser-déposer, le MCP ou la surveillance comme substitut : leurs options et leur gestion des originaux diffèrent. Sous Windows, le double-clic et le glisser-déposer utilisent les réglages `alchidocs.ini` et peuvent déplacer des originaux même sans paramètres de ligne de commande.
+
+## Chercher du texte dans le PDF sous Windows
+
+Au double-clic, cochez **Rendre le texte cherchable (OCR)**. La case est décochée au départ. Le fichier personnel `alchidocs.ini` retient ce choix avec `ocr = oui` ou `ocr = non`. Les autres modes demandent une activation explicite. Ajoutez `--ocr` en ligne de commande ou en surveillance. Dans les deux outils MCP, passez `"ocr": true`.
+
+Pour tester sur des images fictives contenant du texte, laissez les originaux en place et choisissez une sortie libre.
+
+~~~powershell
+.\dist\alchidocs.exe --in essai-entree --out essai-ocr --ocr --json
+~~~
+
+Microsoft réserve la prise en charge officielle de Windows.Media.Ocr aux applications de bureau ayant une identité de paquet. Alchidocs portable ne possède pas cette identité. La reconnaissance peut fonctionner sur votre poste, sans bénéficier de cette prise en charge officielle.
+
+Sous Windows, ouvrez PowerShell dans le dossier du programme et lancez `.\alchidocs.exe --diagnostic` pour essayer la lecture de « PLAN 4512 ». La comparaison ignore les espaces. Si le français ou le moteur manque, le programme avertit et fabrique les PDF sans texte (code 1 pour une conversion ponctuelle réussie avec avertissement). Aucune autre langue ne prend le relais.
+
+Sous Linux, une demande de reconnaissance donne également des PDF sans texte avec un avertissement. Au double-clic, le programme conserve votre réglage pour les utilisations suivantes.
+
+**Texte cherchable, à vérifier sur l’image.** Ouvrez le PDF, cherchez une référence, puis copiez le montant et comparez-le au scan. Une photo floue, un tableau, les accents et les caractères absents de la police peuvent fausser le résultat. Dans un texte partiellement conservé, un caractère non représentable devient « ? ». Si aucun caractère visible ne peut être conservé, seule l’image est ajoutée. La sélection peut déborder des mots. Les PDF reçus ne passent pas par la reconnaissance.
+
+Le bilan indique pour chaque PDF combien de pages ont reçu du texte (`made[].ocr.read`), combien n’ont donné aucun mot (`empty`), combien ont échoué (`failed`) et combien sont restées sans traitement (`skipped`). Parmi les pages avec texte, `preserved` compte celles dont tous les caractères ont été conservés et `partial` celles dont le texte a été en partie remplacé. Les pages où aucun caractère utile ne pouvait être conservé sont comptées à part dans `unsearchable`. Le compteur `replaced` indique le nombre de caractères non représentables, y compris sur ces pages et même après un repli sans texte. Parmi les pages en échec, `insert_failed` compte celles dont le texte utilisable n’a pas pu être ajouté au PDF. Elles ne sont pas comptées dans `read`. Un PDF reçu seul n’a pas de bilan OCR. Dans un document mixte, seules les pages issues d’images sont comptées.
+
+La fenêtre résume les grands lots. Le suivi CSV conserve ses six colonnes et répète le bilan dans `raison` pour chaque original converti. La surveillance l’inscrit dans le journal. Même si la commande réussit, vérifiez les compteurs avant d’utiliser le texte.
+
+En cas de panne pendant la lecture, l’image reste dans le PDF. Après trois échecs de suite ou si le français disparaît pendant la surveillance, la lecture est suspendue jusqu’à la prochaine série de documents, même si la surveillance découpe la série en plusieurs lots. Quand le document atteint sa limite de texte, les pages restantes sont conservées sans lecture. Chaque mot transmis à l’étape d’ajout du texte dans le PDF est limité à 4 096 octets en UTF-8. Si un seul mot dépasse cette limite ou si le programme ne peut pas placer le texte sur la page, le bilan en précise la cause. Si l’ajout du texte échoue, le programme avertit et refait le PDF entier sans reconnaissance, en conservant toutes les images. Le rangement prévu pour les images converties reste actif.
+
+Pour photographier une page, cadrez-la de face, gardez la résolution d’origine et contrôlez la mise au point. Sur les [dix exemples simulés](../scripts/banc-ocr/), les trois champs sont retrouvés ensemble sur dix photos nettes, neuf photos inclinées de 5° et aucune photo très floue. La version réduite à deux mégapixels part d’une image nette et bien cadrée. Une petite photo reçue après plusieurs compressions peut donner un résultat différent.
 
 ## Que faire si un lot s'interrompt ?
 
@@ -55,6 +81,6 @@ Le programme fait des contrôles de déplacement sans remplacement et vérifie u
 
 ## Formats et suites
 
-L'aide (`--help`) décrit les paramètres du CLI ; `--capabilities` et `--plan` sont consultatifs. Par exemple, `--plan png pdf pdf` décrit le chemin historique sans convertir de fichier. Les extensions d'images reconnues par le code incluent JPEG/JFIF, PNG, GIF, BMP, TIFF, WebP et HEIC/HEIF ; chaque variante doit être validée par le décodeur. Le laboratoire Docker accepte seulement des PNG/JPEG fictifs (voir [Docker local](DOCKER-LOCAL.md)). PDF reçu, documents protégés, Office, OCR, reconstruction et services distants ne font pas partie de cette recette : n'essayez pas d'en lever les barrières.
+L'aide (`--help`) décrit les paramètres du CLI ; `--capabilities` et `--plan` sont consultatifs. Par exemple, `--plan png pdf pdf` décrit le chemin historique sans convertir de fichier. Les extensions d'images reconnues par le code incluent JPEG/JFIF, PNG, GIF, BMP, TIFF, WebP et HEIC/HEIF ; chaque variante doit être validée par le décodeur. Le laboratoire Docker accepte seulement des PNG/JPEG fictifs (voir [Docker local](DOCKER-LOCAL.md)). PDF reçu, documents protégés, Office, OCR de PDF reçus, reconstruction et services distants ne font pas partie de cette recette : n'essayez pas d'en lever les barrières.
 
 Voir [les preuves et limites des tests](RECETTE.md), [la politique de sécurité](../SECURITY.md) et [les licences](LICENCES-ET-DISTRIBUTION.md).

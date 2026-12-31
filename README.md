@@ -13,6 +13,18 @@ Au double-clic, Alchidocs cherche `alchidocs.ini` à côté du programme, puis d
 
 Arrêtez l’ancienne surveillance avant de lancer la nouvelle. Alchidocs reconnaît les anciennes marques de surveillance, les demandes d’arrêt et les notes de reprise.
 
+## Chercher et copier du texte dans une image
+
+Sous Windows, cochez **Rendre le texte cherchable (OCR)** ou ajoutez `--ocr`. Cette option est désactivée au départ. Elle utilise la reconnaissance en français déjà présente sur le poste. L’image reste visible et les mots sont ajoutés dessous. **Texte cherchable, à vérifier sur l’image.**
+
+Microsoft réserve la prise en charge officielle de Windows.Media.Ocr aux applications de bureau ayant une identité de paquet. Alchidocs portable ne possède pas cette identité. La reconnaissance peut fonctionner sur votre poste, sans bénéficier de cette prise en charge officielle. Dans le dossier du programme, lancez `.\alchidocs.exe --diagnostic` avant d’activer l’option. Si le français ou le moteur manque, le programme avertit et fabrique les PDF sans texte. Si la lecture échoue en cours de conversion, le programme conserve l’image et signale le problème dans le bilan.
+
+Sur [dix pages fictives](scripts/banc-ocr/), le numéro de dossier, le numéro de facture et le montant ont été retrouvés ensemble sur 10/10 scans à 150 et à 300 points par pouce, 10/10 photos simulées nettes de 12 mégapixels, 9/10 photos inclinées de 5° et 0/10 photos très floues. Même sur les scans à 300 points par pouce, il reste 8 erreurs sur 5 694 caractères après remise en lignes. Voir le [guide](docs/UTILISATION.md) pour les compteurs et les limites.
+
+Mesure privée du 31 décembre 2026, non rejouable par un tiers, faite sur un état du code antérieur aux dernières corrections de la version 0.4.0 (révision `8303b25` du dépôt de développement ; le départage des orientations a été retouché depuis) et non refaite depuis : sur 40 factures réelles, non publiées, transformées en images, le programme a retrouvé 163 montants sur 185 et 133 références sur 150 en scan, 165 montants sur 185 et 122 références sur 150 en photo penchée simulée. Un montant ou une référence compte comme retrouvé quand il figure tel quel, espaces mis à part, dans le texte extrait du PDF. Le banc de pages fictives, lui, est rejouable.
+
+Sur les scans, environ neuf références sur dix sont retrouvées. Une recherche qui ne trouve rien ne prouve pas l'absence.
+
 ## En trois gestes
 
 1. Mettez vos photos dans un dossier à elles.
@@ -23,13 +35,13 @@ Arrêtez l’ancienne surveillance avant de lancer la nouvelle. Alchidocs reconn
 
 Pendant la conversion, une petite fenêtre montre l'avancement et se ferme toute seule :
 
-![La fenêtre d'avancement : Conversion en cours, 4 sur 4](docs/images/ecran-avancement.png)
+![La fenêtre d'avancement : Conversion en cours, 3 sur 6](docs/images/ecran-avancement.png)
 
 À la fin, une fenêtre donne le bilan :
 
-![Le bilan : quatre PDF créés, dont un de trois pages](docs/images/ecran-bilan.png)
+![Le bilan : quatre PDF créés, dont un de trois pages, avec pour chacun le nombre de pages lues](docs/images/ecran-bilan.png)
 
-Captures du 31 décembre 2026, sous Windows 11, avec six fichiers fictifs. Les trois images `Compte rendu 4512` ont donné un seul PDF de trois pages.
+Captures du 31 décembre 2026, sous Windows 11, version 0.4.0, case de reconnaissance cochée, avec six fichiers fictifs. Les trois images `Compte rendu 4512` ont donné un seul PDF de trois pages. Le plan ne contient pas de texte : il a été converti sans texte ajouté.
 
 Quand un fichier n'a pas pu être converti, le bilan le dit, avec la raison :
 
@@ -58,22 +70,22 @@ Le détail, avec les fichiers et les fonctions du code pour chaque point, est da
 | Point | Ce qui est établi | Comment |
 |---|---|---|
 | Installation | Un seul fichier d'environ 15 Mo, pour Windows 11 en 64 bits. Pas d'installateur, pas de service, pas de demande d'élévation de droits. | Lecture du code ; lancé le 31/12/2026 sous Windows 11. |
-| Réseau | Aucune connexion vue pendant une conversion. Le code du programme n'importe aucune bibliothèque réseau ; celles de ses composants sont présentes mais non appelées. | Lecture du code, et mesure du 31/12/2026 sur la version 0.3.0 : 41 images converties en ligne de commande, 41 secondes, 84 relevés des connexions TCP et des ports UDP du processus, aucun. La mesure ne couvre ni le double-clic, ni le serveur MCP, ni les recherches de noms. |
-| Autres programmes | Il n'en lance aucun. | Lecture du code. |
+| Réseau | Aucune connexion vue pendant une conversion. Le code du programme n'importe aucune bibliothèque réseau ; celles de ses composants sont présentes mais non appelées. | Lecture du code, et deux mesures du 31/12/2026 sur les mêmes 41 images, converties en ligne de commande. Version 0.3.0 : 41 secondes, 84 relevés des connexions TCP et des ports UDP du processus, aucun. Version 0.4.0, reconnaissance activée : 50 secondes, 34 relevés du processus et de ses auxiliaires de lecture en vie à ce moment-là (6 vus), aucun. Un auxiliaire vit moins longtemps que l’intervalle entre deux relevés : la mesure peut en manquer. Elle ne couvre ni le double-clic, ni le serveur MCP, ni les recherches de noms. |
+| Autres programmes | Avec l’OCR, Alchidocs se relance pour lire chaque image avec Windows. | [Fonctionnement de l’auxiliaire](docs/SERVICE-INFORMATIQUE.md). |
 | Registre de Windows | Il n'y écrit rien et n'y garde aucun réglage. | Lecture du code. |
-| Mémoire | Il se plafonne à 4 Go : au-delà, c'est lui qui s'arrête, pas le poste. Windows peut refuser ce plafond. | `cmd/alchidocs/memory_windows.go`. |
+| Mémoire | Il demande un plafond de 4 Gio par processus. L’auxiliaire a son propre plafond. Windows peut refuser ce plafond. | `cmd/alchidocs/memory_windows.go`. |
 | Bibliothèques Windows | Au démarrage, il demande à Windows de ne chercher les DLL que dans le dossier du système, pas dans le sien ni dans le dossier courant. | `cmd/alchidocs/dll_windows.go`. |
 | Ce qu'il écrit | Les dossiers choisis, des fichiers temporaires à côté des PDF et des copies, et ses réglages dans `%LOCALAPPDATA%\Alchidocs\alchidocs.ini`. Un fichier `alchidocs.ini` posé à côté du programme donne des réglages communs. Les images illisibles vont dans `Erreurs`. Les PDF reçus restent en place au double-clic. | Lecture du code ; réglages communs et rangement essayés le 31/12/2026. |
 | Quatre usages, un seul fichier | Double-clic, ligne de commande, serveur pour un assistant (`mcp --root`), surveillance d'un dossier (`--watch`). L'empreinte du fichier ne les distingue pas. | `alchidocs.exe --help`. |
-| Fabrication | Go 1.27.5, sans code C, sans assembleur dans les décodeurs. Les mêmes sources redonnent le même fichier à l'octet près. | Vérifié le 31/12/2026 sur le même poste, version 0.3.0 : quatre compilations dans quatre dossiers, dont celle de `build.ps1` et les deux de `scripts/version/verifier-reproductible.ps1`. Même constat sur les versions 0.1.0 et 0.2.0. Non vérifié sur un autre poste. |
-| Composants | 19 bibliothèques, toutes en Go, listées avec leur version dans `go.mod`. Aucune faille connue atteinte. | `govulncheck` du 31/12/2026 sur la version 0.3.0 : « No vulnerabilities found ». Un contrôle sans alerte ne garantit pas l'absence de faille. |
-| Essais | 896 réussis, 5 ignorés, 0 échec sous Windows 11, y compris les essais qui ouvrent de vraies fenêtres. Sous Linux, dans un conteneur limité à 4 Go, tous les paquets passent. Les essais tournent aussi sous Windows et Linux à chaque envoi sur ce dépôt. Dix séances d'essais par fichiers aléatoires de 30 secondes, sur la version 0.2.0 : aucun arrêt du programme. | `go test -count=1 -p 1 -tags "noasm purego" ./...` le 31/12/2026 sur la version 0.3.0, avec `ALCHIDOCS_ESSAI_FENETRES=1`. Le script `build.ps1` liste les essais ignorés et leurs raisons. |
+| Fabrication | Go 1.27.5, sans code C, sans assembleur dans les décodeurs. Les mêmes sources redonnent le même fichier à l'octet près. | Vérifié le 31/12/2026 sur le même poste, version 0.4.0 : trois compilations dans trois dossiers, celle de `build.ps1` et les deux de `scripts/version/verifier-reproductible.ps1`. Même constat sur les versions 0.1.0, 0.2.0 et 0.3.0. Non vérifié sur un autre poste. |
+| Composants | 19 bibliothèques, toutes en Go, listées avec leur version dans `go.mod`. Aucune faille connue atteinte. | `govulncheck` du 31/12/2026 sur la version 0.4.0 : « No vulnerabilities found ». Un contrôle sans alerte ne garantit pas l'absence de faille. |
+| Essais | 967 réussis, 5 ignorés, 0 échec sous Windows 11, y compris les essais qui ouvrent de vraies fenêtres et ceux qui lisent du texte avec le moteur de Windows. Sous Linux, dans un conteneur limité à 4 Go, tous les paquets passent. Sur la forge de développement, une demande de fusion ou un lancement manuel déclenche les essais Linux, les analyses Go pour Linux et Windows et la compilation croisée pour Windows. Sur le dépôt public GitHub, le workflow prévoit des essais Linux et Windows à chaque envoi et pour les demandes de fusion vers main. Dix séances d'essais par fichiers aléatoires de 30 secondes, sur la version 0.2.0 : aucun arrêt du programme. | `go test -count=1 -p 1 -tags "noasm purego" ./...` le 31/12/2026 sur la version 0.4.0, avec `ALCHIDOCS_ESSAI_FENETRES=1` et `ALCHIDOCS_ESSAI_OCR=1` sur un poste où le français de Windows est installé. Ces essais couvrent les fenêtres, le moteur français, le diagnostic, le plafond de mémoire et l’arrêt de l’auxiliaire. Sans ces deux variables, les essais correspondants sont ignorés et la liste en est affichée. |
 | Signature | **Le programme n'est pas signé.** Windows peut afficher un avertissement au premier lancement. | Autoriser par empreinte SHA-256 (AppLocker, WDAC), reçue par un autre canal que le fichier. |
 
-Empreinte SHA-256 d'`alchidocs.exe` en version 0.3.0, compilé par `build.ps1` à partir de ces sources :
+Empreinte SHA-256 d'`alchidocs.exe` en version 0.4.0, compilé par `build.ps1` à partir de ces sources :
 
 ```
-b02fde4887cff834b33f5e47bea4ad3f7db082c129bf431096f313bcdcc5f0ce
+408f11a836f39491e7594e51755fd45a6b82b6413bc0badefb7338172e0db3bf
 ```
 
 Un changement du code change cette empreinte : elle est alors mise à jour ici et dans le [journal](CHANGELOG.md).
@@ -84,8 +96,8 @@ Un changement du code change cette empreinte : elle est alors mise à jour ici e
 - **Les PDF reçus ne sont pas nettoyés** : avec l'option `--allow-pdf`, un PDF dangereux ressort dangereux.
 - **Les formats HEIC, TIFF et PDF sont complexes** : un fichier abîmé ou malveillant peut faire échouer la conversion ou épuiser la mémoire permise. Contrôlez les pages obtenues.
 - **Le format HEIC repose sur HEVC, couvert par des brevets.** La bibliothèque utilisée ne donne aucun droit sur eux : voir [licences et distribution](docs/LICENCES-ET-DISTRIBUTION.md).
-- 1 000 entrées au plus par lancement (fichiers écartés compris), 512 Mo par fichier, 200 millions de pixels par image, cinq minutes pour fabriquer un PDF.
-- Pas de reconnaissance de texte (OCR) : le texte des images ne peut pas être recherché dans le PDF.
+- 1 000 entrées au plus par lancement (fichiers écartés compris), 512 Mo par fichier, 200 millions de pixels par image, cinq minutes pour assembler un PDF. Avec l’OCR, prévoir en plus un délai de 30 secondes par page et une tentative d’assemblage avec texte de cinq minutes. Le [détail des délais](docs/SERVICE-INFORMATIQUE.md) précise les limites de l’arrêt pendant le décodage.
+- La reconnaissance est réservée aux images sous Windows. Elle ne s’applique pas aux PDF reçus.
 - Word, Excel et PowerPoint ne sont pas convertis. Les sous-dossiers ne sont pas lus.
 - Les messages sont en français.
 

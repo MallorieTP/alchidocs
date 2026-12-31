@@ -2,6 +2,18 @@
 
 Ce journal décrit des états de développement et les preuves associées, pas des versions binaires ni une garantie de sécurité. Aucun tag de release ou paquet exécutable n'est annoncé ici.
 
+## 31 décembre 2026 — version 0.4.0
+
+- Sous Windows, une case facultative ou `--ocr` ajoute du texte cherchable, à vérifier sur l’image. La reconnaissance française s’exécute localement dans un processus séparé. La surveillance et les outils MCP acceptent aussi ce choix.
+- Si le français manque ou si le moteur ne démarre pas, les PDF sont créés sans texte avec un avertissement. La surveillance poursuit le rangement et réessaie à la série suivante.
+- La commande `--diagnostic` vérifie les plafonds de mémoire et essaie la lecture de « PLAN 4512 » en 15 secondes, espaces mis à part.
+- Le bilan, le CSV et le JSON conservent le nombre de caractères non représentables même après un repli. Parmi les échecs, ils distinguent les pages dont le texte n’a pas pu être ajouté (`insert_failed`). Les PDF reçus ne passent pas par la reconnaissance.
+- Si l’ajout du texte échoue, le programme avertit et reprend la fabrication sans OCR avec un délai indépendant. La surveillance interrompt la lecture à la demande d’arrêt et termine le document en cours.
+- Le [banc de mesure](scripts/banc-ocr/) compare le texte extrait des PDF sur des pages fictives. Les photos floues restent peu fiables.
+- Mesures du jour sous Windows 11 : 967 réussites, 5 cas ignorés, 0 échec, essais de vraies fenêtres et de lecture réelle compris ; suite verte sous Linux dans un conteneur sans réseau limité à 4 Go ; `govulncheck` sans alerte ; trois compilations dans trois dossiers, même fichier ; aucune connexion TCP ni port UDP vus pendant la conversion de 41 images avec la reconnaissance activée (34 relevés, 6 auxiliaires de lecture vus : la mesure peut en manquer).
+- Cinq relectures indépendantes du code de la reconnaissance ont précédé cette version ; la dernière conclut sans réserve bloquante ni importante.
+- Empreinte SHA-256 d'`alchidocs.exe` 0.4.0 : `408f11a836f39491e7594e51755fd45a6b82b6413bc0badefb7338172e0db3bf`.
+
 ## 31 décembre 2026 — version 0.3.0 : le programme s'appelle Alchidocs
 
 - Les programmes s’appellent désormais `alchidocs.exe` et `alchidocs-linux-amd64`. Les commandes, les fichiers de réglages et les marques de surveillance changent aussi de nom.

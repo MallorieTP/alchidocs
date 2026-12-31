@@ -14,6 +14,7 @@ import (
 
 // Form est ce que montre la fenêtre de lancement.
 type Form struct {
+	OCR               bool
 	In                string // dossier à convertir ; si Dropped, ce qui a été déposé
 	Out, Done, Errors string // chemins complets
 	Report            string // fichier de suivi, vide s'il n'y en a pas ; ne se change pas
@@ -56,7 +57,7 @@ const (
 
 // doubleClick convertit les chemins donnés (glisser-déposer), sinon le dossier
 // des réglages. Les dossiers choisis sont retenus dans userDir. Sans d, tout s'écrit sur stdout, sans rien demander.
-func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Display) (code int) {
+func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Display, system string) (code int) {
 	show := func(kind Kind, message string) {
 		message = run.Visible(message)
 		if d == nil {
@@ -81,8 +82,13 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 		show(Error, err.Error())
 		return 2
 	}
+	withoutOCR := cfg.OCR && system != "windows"
+	if withoutOCR {
+		cfg.OCR = false
+	}
 	opts := runOptions(cfg, paths)
 	unsaved := false
+	ocrChanged := false
 	if d == nil {
 		convertibles, autres, err := run.Preview(opts)
 		switch {
@@ -97,13 +103,14 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 	} else {
 		apply := func(f Form) config.Config {
 			c := cfg
+			c.OCR = f.OCR
 			c.Out, c.Done, c.Errors = f.Out, f.Done, f.Errors
 			if !f.Dropped {
 				c.In = f.In
 			}
 			return c
 		}
-		initial := Form{In: cfg.In, Out: cfg.Out, Done: cfg.Done, Errors: cfg.Errors, Report: cfg.Report, Group: true}
+		initial := Form{In: cfg.In, Out: cfg.Out, Done: cfg.Done, Errors: cfg.Errors, Report: cfg.Report, Group: true, OCR: cfg.OCR}
 		if len(paths) > 0 {
 			initial.In, initial.Dropped = dropped(paths), true
 		}
@@ -117,8 +124,12 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 		case !proceed:
 			return 0
 		}
+		ocrChanged = chosen.OCR != cfg.OCR
 		cfg = apply(chosen)
 		saved := cfg
+		if withoutOCR {
+			saved.OCR = true
+		}
 		if chosen.Dropped { // ce qui a été déposé n'est jamais retenu
 			saved.In = ""
 		}
@@ -142,6 +153,9 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 		out = cfg.Out
 	}
 	kind := Info
+	if withoutOCR {
+		res.Warnings = append([]string{"Ce système ne propose pas la reconnaissance de texte. Conversion sans OCR. Pour désactiver l’option, indiquez ocr = non dans alchidocs.ini."}, res.Warnings...)
+	}
 	if res.ExitCode() != 0 {
 		kind = Warning
 	}
@@ -150,7 +164,11 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 	} else {
 		text := summary(res, out, cfg.Errors)
 		if unsaved {
-			text = "Attention : les dossiers choisis n'ont pas pu être enregistrés.\n" + text
+			if ocrChanged {
+				text = "Attention : les réglages choisis, dont la reconnaissance de texte, n’ont pas pu être enregistrés.\n" + text
+			} else {
+				text = "Attention : les dossiers choisis n'ont pas pu être enregistrés.\n" + text
+			}
 		}
 		d.Show(text, kind)
 	}
@@ -169,6 +187,7 @@ func runOptions(cfg config.Config, paths []string) run.Options {
 		Done:        cfg.Done,
 		Errors:      cfg.Errors,
 		Report:      cfg.Report,
+		OCR:         cfg.OCR,
 		Quality:     cfg.Quality,
 		ImagesOnly:  true,
 		LimitInputs: true,
@@ -228,6 +247,15 @@ func summary(res run.Result, outDir, errorsDir string) string {
 		lines = append(lines, fmt.Sprintf("1 PDF créé dans « %s ».", run.FolderName(outDir)))
 	case n > 1:
 		lines = append(lines, fmt.Sprintf("%d PDF créés dans « %s ».", n, run.FolderName(outDir)))
+	}
+	var total run.Reading
+	for _, m := range res.Made {
+		if m.OCR != nil {
+			total.Add(m.OCR)
+		}
+	}
+	if total.Notice != "" {
+		lines = append(lines, total.String())
 	}
 	for _, w := range res.Warnings[:min(len(res.Warnings), maxWarnings)] {
 		lines = append(lines, "Attention : "+w)
