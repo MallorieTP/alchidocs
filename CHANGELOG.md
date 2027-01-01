@@ -2,6 +2,16 @@
 
 Ce journal décrit des états de développement et les preuves associées, pas des versions binaires ni une garantie de sécurité. Aucun tag de release ou paquet exécutable n'est annoncé ici.
 
+## 2 janvier 2027 — version 0.4.3 : serveur pour assistant enfermé dans ses dossiers sous Linux
+
+- **Sécurité, Linux.** Un autre programme capable d’écrire dans une racine du serveur pour assistant (`mcp --root`) pouvait y remplacer un dossier par un lien pendant une conversion, et faire lire ou écrire en dehors. Le serveur demande maintenant au noyau de l’enfermer dans ses racines dès son démarrage (Landlock) : le noyau refuse d’ouvrir, de créer, de déplacer ou d’effacer un fichier ailleurs. Il faut un noyau 5.19 ou plus récent ; sans cette protection, le serveur refuse de démarrer. Les versions jusqu’à la 0.4.2 sont concernées ; n’utilisez pas ce mode sous Linux avec elles.
+- Sous Linux, les droits et la date d’une copie sont posés sur le fichier ouvert, plus par son nom : un lien mis à sa place ne fait plus changer un autre fichier.
+- **Limites.** Le serveur peut encore voir qu’un fichier existe ailleurs, sa taille et sa date. La surveillance (`--watch`) et la ligne de commande ne sont pas enfermées : réservez leurs dossiers au compte utilisé, comme le demande la [politique de sécurité](SECURITY.md).
+- Un nouvel essai remplace la racine ou un de ses dossiers (entrée, PDF, originaux, erreurs, suivi) à huit moments de l’appel. Sous Windows, sur un disque NTFS local, le système retient les dossiers pendant la conversion ; Linux les laisse partir, mais le serveur reste enfermé. Sous les deux systèmes, aucune image extérieure ne se retrouve dans un PDF, rien n’est créé, modifié ni déplacé en dehors, et aucun original n’est perdu. Les partages réseau restent à essayer.
+- Les fichiers de construction Docker annoncent la bonne version ; ils étaient restés à 0.3.0.
+
+**Mesures du jour sous Windows 11** : 1 130 réussites, 3 cas ignorés, 0 échec pour le programme de base, fenêtres, lecture et second disque NTFS réels compris ; 332 réussites, 0 échec pour `bureau/` ; `govulncheck` sans alerte. Empreinte SHA-256 d'`alchidocs.exe` 0.4.3 : `45601277a4370a94047e76943ef683a02f677aa8674fd09e938fa92fc5d31b7d`.
+
 ## 1er janvier 2027 — version 0.4.2 : rangement par document entier, paquet à signer soi-même
 
 **Programme de base, `alchidocs.exe`**

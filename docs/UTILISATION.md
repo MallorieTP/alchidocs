@@ -23,7 +23,7 @@ if ((Get-FileHash essai-entree/petit.jpg -Algorithm SHA256).Hash -ne $avant) { t
 Get-ChildItem essai-sortie -File
 ```
 
-Linux 64 bits, après compilation locale avec `go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.4.2" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
+Linux 64 bits, après compilation locale avec `CGO_ENABLED=0 go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.4.3" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
 
 ```sh
 set -e

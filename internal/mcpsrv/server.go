@@ -113,6 +113,9 @@ func Run(ctx context.Context, version string, roots []string) error {
 			return err
 		}
 	}
+	if err := confine(roots); err != nil {
+		return err
+	}
 	return New(version, roots).Run(ctx, &mcp.StdioTransport{})
 }
 

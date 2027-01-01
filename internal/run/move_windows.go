@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -70,6 +71,8 @@ func moveNoReplace(src, dst string) error {
 
 // openToOthers : sous Windows, un fichier prend les droits de son dossier.
 func openToOthers(*os.File) {}
+
+func keepDate(copied string, date time.Time) { os.Chtimes(copied, time.Time{}, date) }
 
 // keepAttributes donne à la copie les attributs de l'original (lecture seule,
 // caché…), si possible.

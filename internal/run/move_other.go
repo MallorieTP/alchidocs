@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
+
+	"alchidocs/internal/plainfile"
 )
 
 // errNoExclusive : pas de renommage exclusif ici.
@@ -41,8 +44,22 @@ var umask = func() os.FileMode {
 // fichier ordinaire : le PDF doit pouvoir être lu par d'autres que le programme.
 func openToOthers(f *os.File) { f.Chmod(0o666 &^ umask) }
 
-// keepAttributes donne à la copie les droits de l'original, si possible.
-func keepAttributes(copied string, original os.FileInfo) { os.Chmod(copied, original.Mode().Perm()) }
+// keepAttributes donne à la copie les droits de l'original, si possible. Comme keepDate, il
+// passe par le fichier ouvert : par son nom, un lien mis à sa place ferait changer un autre
+// fichier, et Landlock ne surveille ni les droits ni les dates.
+func keepAttributes(copied string, original os.FileInfo) {
+	if f, err := plainfile.Open(copied); err == nil {
+		f.Chmod(original.Mode().Perm())
+		f.Close()
+	}
+}
+
+func keepDate(copied string, date time.Time) {
+	if f, err := plainfile.Open(copied); err == nil {
+		setDate(f, date)
+		f.Close()
+	}
+}
 
 // zoneOf et markZone : seul Windows note qu'un fichier vient d'Internet.
 func zoneOf(string) int { return 0 }

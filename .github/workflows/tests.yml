@@ -20,6 +20,10 @@ jobs:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
       GOMAXPROCS: "2"
+      # Landlock is set in every Go thread at once, which Go allows only without cgo.
+      CGO_ENABLED: "0"
+      # The Linux tests of the MCP server must run, not be skipped.
+      ALCHIDOCS_ESSAI_LANDLOCK: "1"
     steps:
       - uses: actions/checkout@v6
         with:

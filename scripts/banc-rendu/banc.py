@@ -36,7 +36,7 @@ def configure(root):
 
 def build(root, private_mode):
     cmd = ['go', 'build', '-p', '1', '-tags', 'noasm purego', '-buildvcs=false', '-trimpath']
-    flags = '-s -w -buildid= -H=windowsgui -X alchidocs/internal/cli.Version=0.4.2-bureau-experimental'
+    flags = '-s -w -buildid= -H=windowsgui -X alchidocs/internal/cli.Version=0.4.3-bureau-experimental'
     exe = root/'alchidocs-bureau.exe'
     sp.run([*cmd, '-ldflags', flags, '-o', exe, '.'], cwd='bureau', check=True, capture_output=True)
     if not private_mode:

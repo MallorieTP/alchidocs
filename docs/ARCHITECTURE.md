@@ -27,7 +27,7 @@ Options CLI ou réglages d'interface
 | [run](../internal/run), [group](../internal/group) | Orchestration de lots, regroupement des noms, création du résultat et déplacements demandés, bilan et suivi CSV. |
 | [imgload](../internal/imgload), [pdfout](../internal/pdfout) | Reconnaissance/décodage raster, orientation, bornes de mémoire, construction PDF et traitement de certains PDF existants (pas de garantie d'assainissement). |
 | [plainfile](../internal/plainfile), [linktest](../internal/linktest) | Primitives de lecture bornée et fichier ordinaire ; tests de liens pour les essais uniquement. Ne pas confondre ces primitives avec une isolation du système entier. |
-| [watch](../internal/watch), [mcpsrv](../internal/mcpsrv) | Surveillance, journal et marqueurs ; interface MCP restreinte à des racines déclarées. Non utilisés pour la première recette ; ne pas expérimenter sur des dossiers de travail. |
+| [watch](../internal/watch), [mcpsrv](../internal/mcpsrv) | Surveillance, journal et marqueurs ; interface MCP restreinte à des racines déclarées, que le noyau fait respecter sous Linux. Non utilisés pour la première recette ; ne pas expérimenter sur des dossiers de travail. |
 | [conversion](../internal/conversion), [office](../internal/office) | Catalogue consultatif `alchidocs.capabilities/1`, plan de conversion et prélecture Office, moteurs externes bloqués ; une route décrite ou une prévalidation n'autorise pas son exécution. |
 | [reconstruction](../internal/reconstruction) | Construction limitée de DOCX/PPTX/XLSX/CSV depuis entrées normalisées et contrôlées ; direction directe PDF → bureautique indisponible. |
 

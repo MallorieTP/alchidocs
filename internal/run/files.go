@@ -257,7 +257,7 @@ func copyPage(src, dst string, before fs.FileInfo, after *fs.FileInfo) (err erro
 	}
 	markZone(copied, zoneOf(src))                   // d'abord : cela change la date, et la lecture seule l'empêcherait
 	zone := zoneOf(copied)                          // la destination peut ne pas accepter la marque
-	os.Chtimes(copied, time.Time{}, info.ModTime()) // garder la date de la photo, si possible
+	keepDate(copied, info.ModTime())                // garder la date de la photo, si possible
 	if err = rename(copied, dst); errors.Is(err, errMoveResidual) {
 		keep = true // les deux noms résiduels sont à examiner, aucun nettoyage
 		return err
