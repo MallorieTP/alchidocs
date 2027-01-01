@@ -24,7 +24,8 @@ const (
 )
 
 const (
-	dateFormat = "2006-01-02 15:04:05"
+	dateFormat      = "2006-01-02 15:04:05"
+	pendingRecovery = "reprise"
 
 	// Une marque sans signe de vie depuis staleAfter est celle d'un programme
 	// arrêté brutalement. beatEvery est l'écart entre deux signes de vie.
@@ -96,10 +97,13 @@ func claim(dir string, now time.Time) (m marker, old string, err error) {
 			continue
 		}
 		text, _ := readMarker(m.path)
-		if !stale(info, now) && !strings.HasPrefix(text, mine) {
+		if strings.HasSuffix(text, ";"+pendingRecovery+"\n") {
+			old = pendingRecovery
+		} else if !stale(info, now) && !strings.HasPrefix(text, mine) {
 			return m, "", fmt.Errorf("Une surveillance est déjà en cours sur ce dossier (%s).", owner(text))
+		} else {
+			old = owner(text)
 		}
-		old = owner(text)
 		os.Remove(m.path)
 	}
 	return m, "", fmt.Errorf("Impossible d'écrire dans le dossier à surveiller : %s", dir)
@@ -187,6 +191,33 @@ func (m marker) refresh(now time.Time) error {
 		return nil
 	}
 	return rewrite(m.path, m.identity+"\n")
+}
+
+// pause laisse la marque d'un arrêt à reprendre sans retenir le dossier cinq minutes ;
+// noted dit qu'une note attend dans « Erreurs ».
+// La marge permet aux disques qui arrondissent les dates de les arrondir vers le haut.
+func (m marker) pause(now time.Time, noted bool) error {
+	mine, err := m.mine()
+	if noted {
+		m.identity += ";" + pendingRecovery
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return m.create(now.Add(-staleAfter - beatEvery))
+	}
+	if err != nil {
+		return err
+	}
+	if !mine {
+		return errTaken
+	}
+	if err := rewrite(m.path, m.identity+"\n"); err != nil {
+		return err
+	}
+	err = setTime(m.path, now.Add(-staleAfter-beatEvery))
+	if err != nil && !noted { // une marque récente ferait refuser un redémarrage immédiat
+		return m.release()
+	}
+	return err
 }
 
 // release retire la marque, si elle est toujours la nôtre.

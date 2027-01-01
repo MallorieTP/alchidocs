@@ -24,22 +24,58 @@ import (
 var incomplete = errors.New("PDF invalide ou incomplet, exportez le document depuis son application")
 var missing = errors.New("texte manquant dans le PDF")
 var unordered = errors.New("ordre des mots modifié dans le PDF")
+var noFontMap = errors.New("police sans correspondance de caractères")
+var noCharacter = errors.New("caractère sans correspondance")
+var unexpectedPage = errors.New("structure de page inattendue")
 var pair = regexp.MustCompile("(?m)^<([0-9A-Fa-f]{4})> +<([0-9A-Fa-f]{4,32})>\\s*$")
+
+// Le moteur écrit un opérateur de texte par ligne. Les délimiteurs PDF
+// peuvent toucher l’opérateur sans espace.
+var embeddedText = regexp.MustCompile(`(^|[\s)>\]])(Tj|TJ|Tf|'|")[\s%/<>()[\]{}]`)
 var literal = regexp.MustCompile(`\(((?:\\.|[^()\\])*)\)|<([0-9a-fA-F]+)>`)
 
 // Seul le sous-ensemble émis par le moteur épinglé est attendu : codes
 // sur deux octets et tables ToUnicode en bfchar, sans plages implicites.
 func glyphs(doc *model.Context, font types.Object) (map[uint16]string, error) {
 	d, e := doc.DereferenceDict(font)
-	if e != nil {
+	if e != nil || d == nil {
 		return nil, incomplete
+	}
+	if d["ToUnicode"] == nil {
+		return nil, noFontMap
 	}
 	stream, _, e := doc.DereferenceStreamDict(d["ToUnicode"])
 	if e != nil || stream == nil || stream.Decode() != nil || len(stream.Content) > 2<<20 {
 		return nil, incomplete
 	}
+	// Une plage de correspondances ignorée ferait passer des lettres pour des signes.
+	if bytes.Contains(stream.Content, []byte("beginbfrange")) {
+		return nil, unexpectedPage
+	}
 	codes := map[uint16]string{}
-	for _, p := range pair.FindAllSubmatch(stream.Content, -1) {
+	// La plage <0000> <FFFF> décrit les codes possibles. Elle ne donne
+	// aucune valeur au caractère de code zéro.
+	inBlock := false
+	for line := range bytes.Lines(stream.Content) {
+		line = bytes.TrimSpace(line)
+		if bytes.HasSuffix(line, []byte("beginbfchar")) {
+			inBlock = true
+			continue
+		}
+		if bytes.Contains(line, []byte("beginbfchar")) {
+			return nil, unexpectedPage
+		}
+		if bytes.Equal(line, []byte("endbfchar")) {
+			inBlock = false
+			continue
+		}
+		if !inBlock || len(line) == 0 {
+			continue
+		}
+		p := pair.FindSubmatch(line)
+		if p == nil {
+			return nil, unexpectedPage
+		}
 		src, _ := hex.DecodeString(string(p[1]))
 		dst, e := hex.DecodeString(string(p[2]))
 		if e != nil || len(dst)%2 != 0 {
@@ -52,15 +88,28 @@ func glyphs(doc *model.Context, font types.Object) (map[uint16]string, error) {
 		}
 		codes[binary.BigEndian.Uint16(src)] = string(utf16.Decode(text))
 	}
+	if inBlock {
+		return nil, unexpectedPage
+	}
+	if len(codes) == 0 {
+		return nil, noFontMap
+	}
 	return codes, nil
 }
 
 func pageText(ctx context.Context, doc *model.Context, page int, out *strings.Builder, characters *int) error {
+	return (&inspection{}).readPage(ctx, doc, page, out, characters)
+}
+
+func (i *inspection) readPage(ctx context.Context, doc *model.Context, page int, out *strings.Builder, characters *int) error {
 	d, _, attrs, e := doc.PageDict(ctx, page, false)
 	if e != nil || attrs == nil {
 		return incomplete
 	}
 	stream, e := doc.PageContent(d, page)
+	if errors.Is(e, model.ErrNoContent) {
+		return nil
+	}
 	if e != nil || len(stream) > 8<<20 {
 		return incomplete
 	}
@@ -75,6 +124,9 @@ func pageText(ctx context.Context, doc *model.Context, page int, out *strings.Bu
 			return ctx.Err()
 		}
 		line = strings.TrimSpace(line)
+		if embeddedText.MatchString(line) && embeddedText.MatchString(literal.ReplaceAllString(line, "<>")) {
+			return unexpectedPage
+		}
 		if strings.HasSuffix(line, " Tf") {
 			fields := strings.Fields(line)
 			if len(fields) != 3 {
@@ -93,9 +145,19 @@ func pageText(ctx context.Context, doc *model.Context, page int, out *strings.Bu
 			active = maps[key]
 		}
 		if !strings.HasSuffix(line, " TJ") && !strings.HasSuffix(line, " Tj") {
+			// Un opérande de texte sans son opérateur attendu n’est pas une page vide.
+			if strings.HasSuffix(line, " '") || strings.HasSuffix(line, " \"") ||
+				strings.HasPrefix(line, "(") || strings.HasPrefix(line, "<") && !strings.HasPrefix(line, "<<") ||
+				strings.HasPrefix(line, "[") && strings.ContainsAny(line, "(<") {
+				return unexpectedPage
+			}
 			continue
 		}
-		for _, part := range literal.FindAllStringSubmatch(line, -1) {
+		parts := literal.FindAllStringSubmatch(line, -1)
+		if active == nil || len(parts) == 0 {
+			return unexpectedPage
+		}
+		for _, part := range parts {
 			var raw []byte
 			if part[2] != "" {
 				raw, e = hex.DecodeString(part[2])
@@ -110,11 +172,16 @@ func pageText(ctx context.Context, doc *model.Context, page int, out *strings.Bu
 					return ctx.Err()
 				}
 				text := active[binary.BigEndian.Uint16(raw)]
-				if text == "" || strings.ContainsAny(text, "\f\uFFFD") || out.Len()+len(text) > 2*maxText {
+				if text == "" || strings.ContainsAny(text, "\uFFFD\uFFFF") {
+					i.unmapped++
+					text = " "
+				} else {
+					*characters += utf8.RuneCountInString(text)
+				}
+				if strings.ContainsRune(text, '\f') || out.Len()+len(text) > 2*maxText {
 					return incomplete
 				}
 				out.WriteString(text)
-				*characters += utf8.RuneCountInString(text)
 				raw = raw[2:]
 			}
 		}
@@ -220,6 +287,10 @@ func wordCount(n int) string {
 	return fmt.Sprintf("%d mots", n)
 }
 
+func (i *inspection) emptyPDF(pages int) error {
+	return fmt.Errorf("%w. Le PDF ne contient aucun texte. Exportez le document en PDF depuis Word.", i.unreadablePDF(pages, 0))
+}
+
 func (i *inspection) unreadablePDF(pages, characters int) error {
 	pageUnit := "pages"
 	if pages == 1 {
@@ -238,7 +309,11 @@ func (i *inspection) unreadablePDF(pages, characters int) error {
 			detail = ", images seules"
 		}
 	}
-	return fmt.Errorf("%w (%d %s, %d caractères extraits%s)", unreadableText, pages, pageUnit, characters, detail)
+	unit := "caractères extraits"
+	if characters == 1 {
+		unit = "caractère extrait"
+	}
+	return fmt.Errorf("%w (%d %s, %d %s%s)", unreadableText, pages, pageUnit, characters, unit, detail)
 }
 
 func (i *inspection) noteLabels(ctx context.Context, v *vocabulary) map[uint32]int {
@@ -387,7 +462,7 @@ func (i *inspection) compare(ctx context.Context, body, annexes, got string, pag
 		}
 	}()
 	i.warnings = nil
-	v := vocabulary{ids: make(map[string]uint32), remaining: []int{0}}
+	v := vocabulary{ids: make(map[string]uint32), remaining: []int{0}, memory: cap(i.tableHeaders) * 48}
 	var source, pdf []uint32
 	var parts []runningText
 	var cuts []textSpan
@@ -396,7 +471,27 @@ func (i *inspection) compare(ctx context.Context, body, annexes, got string, pag
 		_, e := v.appendText(ctx, &source, text)
 		return e
 	}
-	if err := add(body); err != nil {
+	var cursor tableCursor
+	atBody := 0
+	for _, span := range i.tableHeaders {
+		if err := add(body[atBody:span.start]); err != nil {
+			return err
+		}
+		table := tableSpan{start: len(source)}
+		if err := add(body[span.start:span.headEnd]); err != nil {
+			return err
+		}
+		table.headEnd = len(source)
+		if err := add(body[span.headEnd:span.end]); err != nil {
+			return err
+		}
+		table.end = len(source)
+		if table.headEnd > table.start {
+			cursor.tables = append(cursor.tables, table)
+		}
+		atBody = span.end
+	}
+	if err := add(body[atBody:]); err != nil {
 		return err
 	}
 	cuts = append(cuts, textSpan{0, len(source)})
@@ -477,16 +572,38 @@ func (i *inspection) compare(ctx context.Context, body, annexes, got string, pag
 		ends = append(ends, len(pdf))
 	}
 	noText := characters == 0 && (strings.TrimSpace(body) != "" || strings.TrimSpace(annexes) != "")
-	if noText || !readable && (strings.IndexFunc(body, unicode.IsLetter) >= 0 || strings.IndexFunc(annexes, unicode.IsLetter) >= 0) {
+	if noText {
+		if i.unmapped > 0 {
+			return i.unreadablePDF(pages, characters)
+		}
+		return i.emptyPDF(pages)
+	}
+	if !readable && (strings.IndexFunc(body, unicode.IsLetter) >= 0 || strings.IndexFunc(annexes, unicode.IsLetter) >= 0) {
 		return i.unreadablePDF(pages, characters)
 	}
 	l := layout{pages: pages, ids: v.ids, work: 32 * (v.count + pages + len(parts))}
+	if len(cursor.tables) > 0 && pages > 1 {
+		cursor.body = blocks[0]
+		cursor.work = 1 << 24 // moins d'une seconde, même sur un très long tableau
+		v.memory += 16 * len(v.remaining)
+		if v.memory > maxWordMemory {
+			return wordLimit
+		}
+		cursor.words = make([]string, len(v.remaining))
+		for word, id := range v.ids {
+			cursor.words[id] = word
+		}
+		cursor.expect()
+	}
 	staticWords := 0
 	from, to := 0, 0
 	for j, end := range ends {
 		rest, e := l.pageBody(ctx, parts, pdf[from:end], j+1)
 		if e != nil {
 			return e
+		}
+		if cursor.words != nil {
+			rest = cursor.page(ctx, rest)
 		}
 		to += copy(pdf[to:], rest)
 		from = end
@@ -513,7 +630,7 @@ func (i *inspection) compare(ctx context.Context, body, annexes, got string, pag
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return i.assign(ctx, &v, blocks, fixed, pdf, labels, staticWords)
+	return i.assign(ctx, &v, blocks, fixed, pdf, cursor.repeated, labels, staticWords)
 }
 
 func (v *vocabulary) missingHere(pdf []uint32, after, pos int) bool {
@@ -533,7 +650,7 @@ func (v *vocabulary) missingHere(pdf []uint32, after, pos int) bool {
 // Une file de positions par mot. Chaque attribution retire définitivement
 // une position, y compris pour un paragraphe annexe d'un seul mot.
 // Un propriétaire négatif indique un mot partagé entre plusieurs blocs.
-func (i *inspection) assign(ctx context.Context, v *vocabulary, blocks, fixed [][]uint32, pdf []uint32, labels map[uint32]int, total int) error {
+func (i *inspection) assign(ctx context.Context, v *vocabulary, blocks, fixed [][]uint32, pdf []uint32, repeated int, labels map[uint32]int, total int) error {
 	owners := map[uint32]int{}
 	for j, block := range blocks {
 		total += len(block)
@@ -643,7 +760,6 @@ func (i *inspection) assign(ctx context.Context, v *vocabulary, blocks, fixed []
 	var runs [][]uint32
 	var index wordPositions
 	work := 32 * (total + read)
-	repeated := 0
 	for start := 0; start < read; {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -660,7 +776,6 @@ func (i *inspection) assign(ctx context.Context, v *vocabulary, blocks, fixed []
 			end++
 		}
 		run := pdf[start:end]
-		start = end
 		if index == nil {
 			// Les blocs fixes déjà consommés ne participent qu’à cet index.
 			index = positions(ctx, append(blocks, fixed...))
@@ -672,6 +787,7 @@ func (i *inspection) assign(ctx context.Context, v *vocabulary, blocks, fixed []
 		if work < 0 {
 			return wordLimit
 		}
+		start = end
 		if repeat {
 			repeated += len(run)
 			continue
@@ -762,7 +878,7 @@ func (p wordPositions) ordered(ctx context.Context, run []uint32, work *int) boo
 
 func (i *inspection) checkCounts(lost, extra gaps, total, read int) error {
 	var issue error
-	if lost.longest >= missingRunLimit || lost.count*100 > missingPercentLimit*total {
+	if (i.unmapped > 0 && lost.count > 0) || lost.longest >= missingRunLimit || lost.count*100 > missingPercentLimit*total {
 		if lost.count == 1 {
 			issue = fmt.Errorf("%w : 1 mot sur %d introuvable dans le PDF", missing, total)
 		} else {
@@ -805,6 +921,39 @@ func roman(n int) string {
 
 var unreadableText = errors.New("conversion impossible à contrôler : texte du PDF illisible")
 
+// explained dit si les codes illisibles correspondent à des signes du document
+// absents du PDF. Un en-tête ou un titre répété peut perdre le même signe à
+// chaque page. Une lettre ou un chiffre rare absent suffit à refuser : la
+// comparaison des mots peut le confondre avec un numéro automatique (« １ » et « 1 »).
+func (i *inspection) explained(source, got string, pages int) bool {
+	lost := map[rune]int{}
+	count := func(text string, n int) {
+		for _, r := range text {
+			switch {
+			case r <= 126 || r == '\u2011' || unicode.In(r, unicode.M, unicode.C), r != '\u3000' && unicode.IsSpace(r):
+			default:
+				lost[unicode.ToLower(r)] += n // Word peut imprimer en capitales
+			}
+		}
+	}
+	count(source, 1)
+	count(got, -1)
+	signs := 0
+	for r, n := range lost {
+		if n <= 0 {
+			continue
+		}
+		if unicode.In(r, unicode.L, unicode.N) {
+			return false
+		}
+		signs += n
+	}
+	if len(i.running) > 0 || len(i.tableHeaders) > 0 {
+		signs *= pages
+	}
+	return i.unmapped <= signs
+}
+
 func (i *inspection) validate(ctx context.Context, pdf []byte) (err error) {
 	defer func() {
 		if recover() != nil {
@@ -827,6 +976,7 @@ func (i *inspection) validate(ctx context.Context, pdf []byte) (err error) {
 	if doc.PageCount < 1 {
 		return incomplete
 	}
+	i.unmapped = 0
 	var got strings.Builder
 	characters := 0
 	for page := 1; page <= doc.PageCount; page++ {
@@ -836,13 +986,23 @@ func (i *inspection) validate(ctx context.Context, pdf []byte) (err error) {
 		if page > 1 {
 			got.WriteByte('\f')
 		}
-		if pageText(ctx, doc, page, &got, &characters) != nil {
+		if cause := i.readPage(ctx, doc, page, &got, &characters); cause != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return i.unreadablePDF(doc.PageCount, characters)
+			if cause != noFontMap {
+				cause = unexpectedPage
+			}
+			return fmt.Errorf("%w. Lecture interrompue à la page %d : %s. Exportez le document en PDF depuis Word.", i.unreadablePDF(doc.PageCount, characters), page, cause)
 		}
 	}
 	source := i.text.String()
-	return i.compare(ctx, source[:i.bodyEnd], source[i.bodyEnd:], got.String(), doc.PageCount, characters)
+	err = i.compare(ctx, source[:i.bodyEnd], source[i.bodyEnd:], got.String(), doc.PageCount, characters)
+	if err == nil && i.unmapped > 0 && !i.explained(source, got.String(), doc.PageCount) {
+		err = missing
+	}
+	if err != nil && i.unmapped > 0 && ctx.Err() == nil {
+		return fmt.Errorf("%w (%s) : %w", noCharacter, signCount(i.unmapped), err)
+	}
+	return err
 }

@@ -46,10 +46,16 @@ func TestPageChangeePendantLeRangement(t *testing.T) {
 	afterCopy(t, sync.OnceFunc(twinOf(t, second, next)))
 	res := execute(t, o)
 	if len(res.Made) != 1 || len(res.Skipped) != 1 || res.Skipped[0].File != second ||
-		res.Skipped[0].Reason != changing || len(res.Unmoved) != 0 || res.ManualReview {
+		res.Skipped[0].Reason != changing || len(res.Unmoved) != 2 || res.ManualReview ||
+		len(res.Warnings) != 1 || pageCount(t, res.Made[0].PDF) != 2 {
 		t.Fatalf("%+v", res)
 	}
-	wantNames(t, o.Done, "doc.jpg")
+	wantNames(t, in, "doc.jpg", "doc (2).jpg")
+	wantNames(t, o.Done)
+	wantNames(t, o.Errors)
+	if sum(t, filepath.Join(in, "doc.jpg")) != sum(t, filepath.Join("..", "..", "testdata", "petit.jpg")) {
+		t.Fatal("La première page a changé.")
+	}
 	if string(read(t, second)) != next {
 		t.Fatal("nouvelle version perdue")
 	}
@@ -68,7 +74,12 @@ func TestPageIllisibleRemplaceePendantLeRangement(t *testing.T) {
 		len(res.Stuck) != 0 || res.ManualReview {
 		t.Fatalf("%+v", res)
 	}
-	wantNames(t, o.Errors, "doc.jpg")
+	wantNames(t, in, "doc.jpg", "doc (2).jpg")
+	wantNames(t, o.Errors)
+	wantNames(t, o.Done)
+	if len(res.Made) != 0 || len(res.Warnings) != 1 || string(read(t, filepath.Join(in, "doc.jpg"))) != "illisible" {
+		t.Fatal("Le refus doit laisser les deux pages intactes.")
+	}
 	if !bytes.Equal(read(t, second), photo) {
 		t.Fatal("nouvelle photo perdue")
 	}

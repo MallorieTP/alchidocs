@@ -27,6 +27,9 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            bureau/go.sum
       - name: Prepare FFmpeg on Linux
         if: runner.os == 'Linux'
         run: |
@@ -61,3 +64,40 @@ jobs:
         env:
           ALCHIDOCS_ESSAI_AUTRE_DISQUE: 'X:\'
         run: go test -count=1 -v -run 'Disque|Lien|MoveInto' ./internal/run
+
+      # bureau/ is a separate Go module: "./..." at the root does not reach it.
+      - name: Download the bureau module dependencies
+        working-directory: bureau
+        env:
+          GOWORK: 'off'
+        run: go mod download
+      - name: Vet, test and cross-compile the bureau module on Linux
+        if: runner.os == 'Linux'
+        working-directory: bureau
+        env:
+          GOWORK: 'off'
+          GOPROXY: 'off'
+        run: |
+          go vet -tags 'noasm purego' ./...
+          go test -count=1 -tags 'noasm purego' ./...
+          GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -tags 'noasm purego' -o "$(mktemp -d)/alchidocs-bureau.exe" .
+      # Verifies the modules, builds twice, compares both files and tests the real program. Nothing is uploaded.
+      - name: Build and test the bureau program on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./bureau/build.ps1
+
+      # The official Windows build must give the file whose SHA-256 is published in README.md, on any machine.
+      - name: Rebuild alchidocs.exe and compare its published fingerprint
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          version=$(sed -n "s/^\$version = '\(.*\)'.*/\1/p" build.ps1 | tr -d '\r')
+          out=$(mktemp -d)/alchidocs.exe
+          go build -buildvcs=false -tags 'noasm purego' -trimpath -ldflags "-s -w -buildid= -H=windowsgui -X alchidocs/internal/cli.Version=$version" -o "$out" ./cmd/alchidocs
+          sha=$(sha256sum "$out" | cut -c1-64)
+          echo "alchidocs.exe $version $sha"
+          grep -q "^$sha" README.md

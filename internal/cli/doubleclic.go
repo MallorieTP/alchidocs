@@ -78,7 +78,7 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 		}
 	}()
 
-	cfg, err := config.Load(exeDir, userDir)
+	cfg, err := config.LoadForPreview(exeDir, userDir, len(paths) == 0)
 	if err != nil {
 		show(Error, err.Error())
 		return 2

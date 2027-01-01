@@ -59,6 +59,8 @@ type inspection struct {
 	placeholders                map[string]bool
 	boxText, plainText, picture bool
 	running                     []runningPart
+	tableHeaders                []tableSpan
+	unmapped                    int
 	automatic
 	warnings                               []string
 	ctx                                    context.Context

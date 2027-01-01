@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"alchidocs/internal/imgload"
@@ -115,6 +116,46 @@ func TestExecutePDFTropLent(t *testing.T) {
 	wantNames(t, o.Errors, "a.pdf", "b.pdf", "b (2).jpg", "e.pdf", "f.pdf", "f (2).jpg")
 	if string(read(t, filepath.Join(o.Errors, "a.pdf"))) != "a.pdf" {
 		t.Error("original modifié")
+	}
+}
+
+func TestExecutePDFTermineALExpirationDuDelai(t *testing.T) {
+	in, o := dirs(t)
+	original := photoPDF(t)
+	write(t, filepath.Join(in, "plan.pdf"), original)
+
+	synctest.Test(t, func(t *testing.T) {
+		oldBuild := build
+		t.Cleanup(func() { build = oldBuild })
+		expired := false
+		build = func(ctx context.Context, s []pdfout.Source, w io.Writer) (int, error) {
+			n, err := oldBuild(ctx, s, w)
+			if err != nil {
+				return 0, err
+			}
+			// L'horloge avance jusqu'au délai une fois le PDF entièrement écrit.
+			<-ctx.Done()
+			expired = ctx.Err() == context.DeadlineExceeded
+			return n, nil
+		}
+		res := execute(t, o)
+		if !expired {
+			t.Error("Le délai de fabrication n'a pas expiré.")
+		}
+		if len(res.Made) != 1 || len(res.Skipped) != 0 || len(res.Warnings) != 0 {
+			t.Errorf("Un seul PDF devait être créé sans avertissement. Résultat obtenu : %+v", res)
+		}
+	})
+
+	wantNames(t, in)
+	wantNames(t, o.Out, "plan.pdf")
+	wantNames(t, o.Done, "plan.pdf")
+	wantNames(t, o.Errors)
+	if n := pageCount(t, filepath.Join(o.Out, "plan.pdf")); n != 1 {
+		t.Errorf("Le PDF contient %d pages au lieu d'une.", n)
+	}
+	if !bytes.Equal(read(t, filepath.Join(o.Done, "plan.pdf")), original) {
+		t.Error("L'original a été modifié.")
 	}
 }
 

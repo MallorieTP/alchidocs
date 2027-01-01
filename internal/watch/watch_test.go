@@ -266,6 +266,34 @@ func (b *bench) wantFolder(dir string, want ...string) {
 	}
 }
 
+// Seule l'horloge de la surveillance avance ici. L'expiration pendant la
+// fabrication est vérifiée dans le paquet run.
+func TestPDFPublieApresCinqMinutesSansNouvelleConversion(t *testing.T) {
+	b := newBench(t)
+	b.w.Settle = 0
+	b.w.Options.LimitInputs = true
+	b.photo("plan.jpg")
+	calls := 0
+	b.w.execute = func(ctx context.Context, o run.Options) (run.Result, error) {
+		calls++
+		res, err := run.Execute(ctx, o)
+		b.clock.add(5 * time.Minute)
+		return res, err
+	}
+
+	b.looks(2)
+	b.wantFolder(b.w.Options.Done, "plan.jpg")
+	b.wantFolder(b.w.Options.Errors)
+	b.wantFolder(b.in)
+	b.wantJournal("Conversion : 1 PDF créé, 0 fichier laissé de côté, 0 avertissement.")
+	b.looks(1)
+	if calls != 1 {
+		t.Errorf("Le moteur a été appelé %d fois au lieu d'une.", calls)
+	}
+	b.wantFolder(b.w.Options.Out, "plan.pdf")
+	b.wantJournal()
+}
+
 // Des fichiers sans rapport arrivent sans arrêt : un document qui ne bouge plus est
 // converti à son heure, entier, et les autres attendent la leur.
 func TestDossierJamaisCalme(t *testing.T) {

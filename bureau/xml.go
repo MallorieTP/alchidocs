@@ -21,6 +21,10 @@ func (i *inspection) xml(name string, b []byte) error {
 	seen := false
 	skipText := 0
 	boxDepth := 0
+	// Seules les premières lignes consécutives du même tableau du corps
+	// peuvent former un en-tête répété. Conserver leurs bornes, sans copie.
+	var header tableSpan
+	var leading, marked bool
 	const maxDepth = 128
 	type runColors struct{ ink, fill string }
 	var savedColors [maxDepth]runColors
@@ -200,6 +204,24 @@ func (i *inspection) xml(name string, b []byte) error {
 					}
 				}
 			}
+			if role == "document" {
+				switch len(stack) {
+				case 3:
+					leading = t.Name.Space == wordNS && t.Name.Local == "tbl" && stack[1].Space == wordNS && stack[1].Local == "body"
+					header = tableSpan{start: i.text.Len()}
+				case 4:
+					marked = false
+					// Une enveloppe peut cacher une ou plusieurs lignes.
+					if leading && (t.Name.Space != wordNS || t.Name.Local != "tr" && t.Name.Local != "tblPr" && t.Name.Local != "tblGrid") {
+						leading = false
+						header.headEnd = 0
+					}
+				case 6:
+					if leading && t.Name.Space == wordNS && t.Name.Local == "tblHeader" && stack[4].Space == wordNS && stack[4].Local == "trPr" && stack[3].Local == "tr" {
+						marked = !off(attrs["val"])
+					}
+				}
+			}
 			if t.Name.Space == wordNS && skipText == 0 {
 				// Comparer uniquement les couleurs déclarées sur le même passage.
 				if local == "r" {
@@ -241,6 +263,16 @@ func (i *inspection) xml(name string, b []byte) error {
 			}
 		case xml.EndElement:
 			if t.Name.Space == wordNS && skipText == 0 {
+				if role == "document" && len(stack) == 4 && t.Name.Local == "tr" && leading {
+					leading = marked
+					if marked {
+						header.headEnd = i.text.Len()
+					}
+				}
+				if role == "document" && len(stack) == 3 && t.Name.Local == "tbl" && header.headEnd > header.start {
+					header.end = i.text.Len()
+					i.tableHeaders = append(i.tableHeaders, header)
+				}
 				if t.Name.Local == "txbxContent" {
 					boxDepth--
 				}

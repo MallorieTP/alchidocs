@@ -109,7 +109,7 @@ type watcher struct {
 	docs    map[string][]string // pour chacun, les fichiers de son document
 	sending map[string][]string // pour chacun, les fichiers en cours d'envoi qui retenaient ce document
 	done    map[string]stamp    // convertis, mais qui n'ont pas pu être rangés
-	stuck   map[string]stamp    // refusés, et que les droits empêchent de ranger
+	stuck   map[string]stamp    // refusés ou convertis en groupe et restés sur place
 	left    map[string]leftFile // laissés en place, déjà signalés
 	ignored map[string]bool     // jamais traités (lien, fichier spécial…), au dernier regard
 	warned  map[string]bool     // avertissements du dernier lancement
@@ -123,8 +123,11 @@ type watcher struct {
 	manualReview bool            // arrêt définitif du processus après déplacement incomplet
 	more         bool            // le lot n'est pas fini : le tour continue
 
-	fallen    bool // une surveillance précédente s'était arrêtée brutalement
-	recovered bool // la note laissée par une chute a été lue, s'il y en avait une
+	retryRemoval string                 // note d'un document déjà réglé
+	expectNote   bool                   // la marque ou une lecture précédente annonce une note
+	resumed      map[string]fs.FileInfo // pages de cette note, telles que vues la première fois
+	fallen       bool                   // une marque précédente impose de vérifier la note
+	recovered    bool                   // la note laissée par une chute a été lue, s'il y en avait une
 
 	current inProgress
 	crashed []string // fichiers du document pendant lequel le programme était tombé, à essayer encore
@@ -171,13 +174,13 @@ func Run(ctx context.Context, c Config) error {
 // n'a pas commencé, quand ce sont ses options qui l'empêchent d'appeler Run.
 func Refused(o run.Options, reason error) {
 	if run.CanLog(o) {
-		noteRefusal(o.Log, reason, time.Now)
+		noteRefusal(o, reason, time.Now)
 	}
 }
 
 // noteRefusal : lancée par le Planificateur de tâches, la surveillance n'a pas de terminal.
-func noteRefusal(path string, reason error, now func() time.Time) {
-	j := &journal{out: io.Discard, path: path, now: now}
+func noteRefusal(o run.Options, reason error, now func() time.Time) {
+	j := &journal{out: io.Discard, path: o.Log, now: now, inErrors: o.LogInErrors()}
 	if j.check() == nil {
 		j.line("Démarrage refusé : %v", reason)
 	}
@@ -195,7 +198,7 @@ func start(c Config, now func() time.Time) (w *watcher, err error) {
 	loggable := run.CanLog(c.Options)
 	defer func() { // avant de rendre le dossier du journal
 		if err != nil && loggable {
-			noteRefusal(c.Options.Log, err, now)
+			noteRefusal(c.Options, err, now)
 		}
 	}()
 	if len(c.Options.In) != 1 {
@@ -211,10 +214,11 @@ func start(c Config, now func() time.Time) (w *watcher, err error) {
 		return nil, fmt.Errorf("Seul un dossier peut être surveillé : %s", dir)
 	}
 	c.Options.In = []string{dir}
-	if release, err = run.HoldLog(c.Options); err != nil {
+	release, wait, err := run.HoldLog(c.Options)
+	if err != nil {
 		return nil, err
 	}
-	loggable = true // même sous le dossier d'entrée : le dossier du journal est tenu
+	loggable = loggable || !wait // sous l'entrée, le dossier du journal doit être tenu
 
 	m, old, err := claim(dir, now())
 	if err != nil {
@@ -225,7 +229,7 @@ func start(c Config, now func() time.Time) (w *watcher, err error) {
 		dir:     dir,
 		marker:  m,
 		stops:   [2]stopFile{{name: stopName}, {name: legacyStop}},
-		journal: &journal{out: c.Stdout, path: c.Options.Log, now: now},
+		journal: &journal{out: c.Stdout, path: c.Options.Log, now: now, inErrors: c.Options.LogInErrors(), waiting: wait},
 		now:     now,
 		execute: run.Execute,
 		release: release,
@@ -236,8 +240,16 @@ func start(c Config, now func() time.Time) (w *watcher, err error) {
 		left:    map[string]leftFile{},
 		failed:  map[string]failure{},
 	}
-	if err := w.journal.check(); err != nil {
-		m.release()
+	w.expectNote, w.resumed = old == pendingRecovery, map[string]fs.FileInfo{}
+	if !wait {
+		err = w.journal.check()
+	}
+	if err != nil {
+		if w.fallen {
+			m.pause(now(), w.expectNote)
+		} else {
+			m.release()
+		}
 		switch {
 		case errors.Is(err, plainfile.ErrSpecial):
 			return nil, fmt.Errorf("Le journal ne peut pas être un lien ni un fichier spécial : %s", c.Options.Log)
@@ -254,7 +266,9 @@ func start(c Config, now func() time.Time) (w *watcher, err error) {
 	}
 	w.journal.line("Surveillance démarrée (version %s) : dossier %s ; PDF dans %s ; originaux dans %s ; erreurs dans %s ; un regard toutes les %d s, conversion d'un document après %d s sans changement ; %s.",
 		c.Version, dir, o.Out, o.Done, o.Errors, int(c.Every.Seconds()), int(c.Settle.Seconds()), memory)
-	if old != "" {
+	if old == pendingRecovery {
+		w.journal.line("Une reprise est en attente. La surveillance vérifie la note dans %s.", o.Errors)
+	} else if old != "" {
 		w.journal.line("Une surveillance précédente s'était arrêtée brutalement (%s) : celle-ci prend la suite.", old)
 	}
 	// Une demande d'arrêt restée là s'adressait à une surveillance précédente.
@@ -289,7 +303,7 @@ func cappedMemory(goos string) string {
 // conversion, il donne signe de vie et cherche le fichier d'arrêt. Un arrêt laisse
 // finir le document en cours (run.Options.Finish).
 func (w *watcher) run(ctx context.Context, ticks, beats <-chan time.Time) error {
-	defer w.release()
+	defer func() { w.release() }()
 	ctx, cancel := context.WithCancelCause(ctx)
 	// Jusqu'à la fin du document en cours, et non jusqu'à la demande d'arrêt : une marque
 	// périmée laisserait une autre surveillance commencer avant.
@@ -340,7 +354,12 @@ func (w *watcher) run(ctx context.Context, ticks, beats <-chan time.Time) error 
 		}
 	}
 	w.journal.line("Surveillance arrêtée (%s).", reason)
-	if err := w.marker.release(); err != nil {
+	// Sans chute ni note connue, un dossier « Erreurs » inaccessible n'annonce aucune reprise.
+	if !w.recovered && (w.expectNote || w.fallen) {
+		if err := w.marker.pause(w.now(), w.expectNote); err != nil {
+			w.journal.line("La marque de reprise %s n'a pas pu être mise à jour. Vérifiez le dossier %s avant de redémarrer.", w.marker.path, w.Options.Errors)
+		}
+	} else if err := w.marker.release(); err != nil {
 		w.journal.line("Attention : le fichier %s n'a pas pu être retiré ; une nouvelle surveillance sera refusée pendant 5 minutes.", markerName)
 	}
 	if w.manualReview {
@@ -427,6 +446,9 @@ func (w *watcher) look(ctx context.Context) {
 	}
 	w.more = false
 	w.journal.flush()
+	if w.retryRemoval != "" {
+		w.removeNote(w.retryRemoval)
+	}
 	w.tellBadStop()
 	if w.recoverNote(); !w.recovered || w.manualReview {
 		return
@@ -531,20 +553,22 @@ func (w *watcher) look(ctx context.Context) {
 // d'envoi qui retenait le document a disparu : la page peut arriver l'instant d'après.
 func (w *watcher) regroup(files map[string]*pending, docs map[string][]string, doc []run.Entry) {
 	pages := paths(doc)
-	changed := false
+	changed, vanished := false, false
 	for _, path := range pages {
 		docs[path] = pages
 		old, known := w.docs[path]
-		changed = changed || known && !slices.Equal(old, pages) ||
-			slices.ContainsFunc(w.sending[path], func(sent string) bool { return files[sent] == nil })
+		changed = changed || known && !slices.Equal(old, pages)
+		vanished = vanished || slices.ContainsFunc(w.sending[path], func(sent string) bool { return files[sent] == nil })
 	}
-	if !changed {
+	if !changed && !vanished {
 		return
 	}
 	now := w.now()
 	for _, path := range pages {
 		files[path].since = now
-		delete(w.stuck, path) // une page est partie : les autres sont peut-être bonnes
+		if changed { // Un envoi abandonné seul ne change pas les pages déjà converties.
+			delete(w.stuck, path)
+		}
 	}
 }
 
@@ -627,6 +651,16 @@ func (w *watcher) convert(ctx context.Context) {
 	o := w.Options
 	o.Skip = func(path string, info fs.FileInfo) bool { return w.converted(path, stampOf(info)) }
 	var first time.Time // début du premier document
+	var noted []run.Entry
+	var pos int
+	o.BeforeMove = func(i int) error {
+		if i == 0 {
+			pos = 1
+		} else {
+			pos += 1 + len(filepath.Base(noted[i-1].Path))
+		}
+		return markDeparture(w.notePath(), pos)
+	}
 	refused := 0
 	o.Ready = func(doc, incoming []run.Entry) bool {
 		if w.refused(doc) {
@@ -641,15 +675,49 @@ func (w *watcher) convert(ctx context.Context) {
 		}
 		w.more = w.now().Sub(first) >= batchTime
 		w.tried[doc[0].Path] = !w.more
-		return !w.more
+		if w.more {
+			return false
+		}
+		// Un groupe ne doit pas commencer sans note complète sur disque.
+		if len(doc) > 1 {
+			if !w.begin(doc) {
+				return false
+			}
+			noted, pos = doc, 0
+		}
+		return true
 	}
 	o.Noted = func(s run.Skipped) bool {
 		old, ok := w.left[s.File]
 		return ok && old.noted && old.reason == s.Reason
 	}
-	o.Begin, o.End = w.begin, w.end
+	o.Begin = func(doc []run.Entry) {
+		if len(doc) == 1 {
+			noted = nil
+			w.begin(doc)
+		}
+	}
+	o.End = func() {
+		if noted != nil {
+			w.current.set("", time.Time{})
+		} else {
+			w.end()
+		}
+	}
 	o.Finish = true
 	res, err := w.execute(ctx, o)
+	// Le moteur s'arrête au premier déplacement incertain. Sa note doit
+	// survivre au redémarrage, même si une seule page est encore en entrée.
+	if noted != nil {
+		if res.ManualReview {
+			w.recovered, w.expectNote = false, true
+			if pos == 0 {
+				w.markPartial(noted)
+			}
+		} else {
+			w.end()
+		}
+	}
 	if err == nil {
 		w.ended("moteur")
 	}
@@ -675,6 +743,7 @@ func (w *watcher) record(res run.Result) {
 		}
 		for _, path := range m.Sources {
 			delete(w.files, path) // le même nom peut revenir : ce sera un nouveau fichier
+			delete(w.stuck, path)
 			if _, ok := w.left[path]; ok {
 				add("Converti après attente : %s", filepath.Base(path))
 				delete(w.left, path)
@@ -683,6 +752,9 @@ func (w *watcher) record(res run.Result) {
 	}
 	known := 0
 	for _, s := range res.Skipped {
+		// Le nom peut déjà être revenu. Seul le résultat de ce lancement
+		// peut encore le retenir (res.Stuck, ci-dessous).
+		delete(w.stuck, s.File)
 		old, ok := w.left[s.File]
 		if ok = ok && old.reason == s.Reason; ok {
 			known++
@@ -706,6 +778,18 @@ func (w *watcher) record(res run.Result) {
 	}
 	w.warned = warned
 	for _, u := range res.Unmoved {
+		// Une page signalée comme remplacée après la création du PDF peut
+		// avoir la même taille et la même date que la version convertie.
+		if _, skipped := w.left[u.Path]; skipped {
+			delete(w.stuck, u.Path)
+			continue
+		}
+		// Ne pas masquer les autres pages avant le regroupement. Si l'une
+		// change, le moteur doit revoir le document entier.
+		if len(w.docs[u.Path]) > 1 {
+			w.stuck[u.Path] = stampOf(u.Info)
+			continue
+		}
 		w.done[u.Path] = stampOf(u.Info)
 		add("%s est converti mais reste dans le dossier : il ne sera pas converti à nouveau tant qu'il ne change pas. Rangez-le vous-même.", filepath.Base(u.Path))
 	}

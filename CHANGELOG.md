@@ -2,6 +2,32 @@
 
 Ce journal décrit des états de développement et les preuves associées, pas des versions binaires ni une garantie de sécurité. Aucun tag de release ou paquet exécutable n'est annoncé ici.
 
+## 1er janvier 2027 — version 0.4.2 : rangement par document entier, paquet à signer soi-même
+
+**Programme de base, `alchidocs.exe`**
+
+- Un document de plusieurs pages est rangé en entier ou pas du tout. Toutes les pages sont contrôlées avant le premier déplacement. Si un déplacement échoue ensuite, les pages déjà rangées reviennent à leur place, sans rien remplacer. Dans le doute, le programme s’arrête, cite les emplacements et dit comment reprendre.
+- En surveillance, une page laissée par un rangement interrompu ne devient plus un document à elle seule, même après un redémarrage. La surveillance marque chaque départ dans sa note, écrite en entier avant de prendre son nom. Elle demande une vérification si la note est abîmée ou manque au retour du dossier, ou si un nom déjà parti revient. Les notes de la version 0.4.1 restent lisibles.
+- Un fichier déposé à nouveau après son rangement est traité, même à taille et date identiques.
+- Entre deux disques, les flux de données NTFS annexes sont copiés et relus avant le retrait de l’original, dans la limite de 64 flux et 64 Mio par fichier. Si la destination les refuse, l’original reste en place. La marque « venu d’Internet » suit si la destination le permet, sans empêcher le rangement.
+- Le délai de fabrication ne change pas. Un essai prouve qu’un PDF terminé au moment où il expire est publié.
+- Installé comme paquet Windows, le programme propose le dossier `Alchidocs` du profil, car son propre dossier est en lecture seule. Le fichier simple garde ses dossiers habituels.
+- Cinq essais existants ont changé : ils décrivaient un rangement page par page, ou un avertissement par page au lieu d’un par document.
+
+**Paquet d’installation, `emballage/`**
+
+- Chaque organisation peut [fabriquer un paquet MSIX](docs/VERSION-INSTALLEE.md) et le signer avec son propre certificat, en une commande. Le projet ne signe rien. Le script refuse un autre programme qu’Alchidocs et ne manipule ni clé ni mot de passe.
+- Essai complet réussi sur deux machines jetables Windows Server, sans l’OCR français : signature, installation, conversion, désinstallation et nettoyage. Windows 10, Windows 11 et l’OCR installé restent à essayer.
+
+**Second programme expérimental, `bureau/`** — sa diffusion reste bloquée
+
+- Un titre de tableau répété en haut de page est reconnu même si une colonne étroite coupe un mot. Auparavant, le document était refusé à tort.
+- Si une police ne possède pas certains signes, le bilan en donne le nombre. La version 0.4.1 livrait le PDF sans le dire. Un mot, une lettre ou un chiffre manquant entraîne alors un refus.
+- Le bilan distingue un PDF sans texte, une police sans table de caractères et une structure de page inattendue. Une page vide n’arrête plus la lecture.
+- Un [banc de mesure](scripts/banc-rendu/README.md) compare les PDF à ceux de LibreOffice. Sur 18 documents fictifs avec styles, l’écart maximal est de 0,24 mm et aucun mot ne change de page. Ces résultats ne prouvent pas la fidélité à Word.
+
+**Mesures du jour sous Windows 11** : 1 081 réussites, 3 cas ignorés, 0 échec pour le programme de base, fenêtres, lecture et second disque NTFS réels compris ; 332 réussites, 0 échec pour `bureau/` ; `govulncheck` sans alerte. Empreinte SHA-256 d'`alchidocs.exe` 0.4.2 : `8239cce60ef9a9cc071d4a39140a917ca659301a2c1bf0da822a19ed6f726448`.
+
 ## 31 décembre 2026 — version 0.4.1 : un second programme expérimental pour Word
 
 - `alchidocs.exe` se comporte comme en version 0.4.0 : mêmes conversions, mêmes messages, mêmes codes de sortie. Son code reçoit seulement un point d’accroche qui permet à un second programme d’ajouter un format. Rien n’y est branché dans `alchidocs.exe`, et aucun de ses essais existants n’a été modifié.

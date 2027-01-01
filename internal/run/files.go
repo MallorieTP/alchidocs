@@ -79,13 +79,18 @@ func publish(tmp, dir, name string) (string, error) {
 // moveInto range un original dans dir. Nom déjà pris : la date et l'heure sont
 // ajoutées au nom, raccourci s'il devient trop long pour le système.
 func moveInto(src, dir string, before fs.FileInfo) error {
+	_, err := movePage(src, dir, before)
+	return err
+}
+
+func movePage(src, dir string, before fs.FileInfo) (moved Entry, err error) {
 	base := filepath.Base(src)
 	ext := filepath.Ext(base)
 	if nameSize(ext) > maxName/2 { // un point au milieu d'une phrase, pas une extension
 		ext = ""
 	}
 	stem, date := strings.TrimSuffix(base, ext), time.Now().Format("2006-01-02 15h04m05")
-	_, err := putFree(dir, func(i int) string {
+	moved.Path, err = putFree(dir, func(i int) string {
 		switch i {
 		case 0:
 			return base
@@ -94,20 +99,40 @@ func moveInto(src, dir string, before fs.FileInfo) error {
 		}
 		return fitName(stem, fmt.Sprintf(" (%s) (%d)%s", date, i, ext))
 	}, func(dst string) error {
-		if before != nil && changed(src, before) {
-			return errChanged
-		}
-		err := rename(src, dst)
-		if err == nil || errors.Is(err, fs.ErrExist) || errors.Is(err, errNoSafeMove) || errors.Is(err, errMoveResidual) {
+		return moveExact(src, dst, before, &moved.Info)
+	})
+	return moved, err
+}
+
+// Garder l'identité de la page rangée pour ne pas ramener un autre fichier.
+func moveExact(src, dst string, before fs.FileInfo, after *fs.FileInfo) error {
+	if before == nil {
+		info, err := plainfile.Lstat(src)
+		if err != nil {
 			return err
 		}
-		if err := probe(src); err != nil {
-			return err // il ne pourrait pas être retiré : ne pas le copier pour rien
-		}
-		// Autre disque (ou renommage refusé) : copier, vérifier, puis retirer.
-		return copyThenRemove(src, dst, before)
-	})
-	return err
+		before = info
+	}
+	if changed(src, before) {
+		return errChanged
+	}
+	err := rename(src, dst)
+	// Un partage peut avoir effectué le renommage avant de signaler une erreur.
+	// Même un autre nom ou une copie ne sont sûrs que si l'original est resté.
+	if err != nil && changed(src, before) {
+		return &moveResidual{src: src, dst: dst}
+	}
+	if err == nil && after != nil {
+		*after = before
+	}
+	if err == nil || errors.Is(err, fs.ErrExist) || errors.Is(err, errNoSafeMove) || errors.Is(err, errMoveResidual) {
+		return err
+	}
+	if err := probe(src); err != nil {
+		return err // il ne pourrait pas être retiré : ne pas le copier pour rien
+	}
+	// Autre disque (ou renommage refusé) : copier, vérifier, puis retirer.
+	return copyPage(src, dst, before, after)
 }
 
 // maxName est la longueur du plus long nom de fichier, telle que nameSize la compte.
@@ -136,6 +161,26 @@ func fitName(stem, end string) string {
 // errChanged signale un remplacement avant la copie.
 var errChanged = errors.New(changing)
 
+var (
+	errStreamList  = errors.New("Windows ne peut pas énumérer les flux de données")
+	errStreamLimit = errors.New("les flux de données dépassent la limite de 64 flux ou de 64 Mio au total")
+	errStreamRead  = errors.New("Windows ne peut pas lire tous les flux de données")
+	errStreamCopy  = errors.New("la copie des flux de données ou leur vérification a échoué")
+)
+
+func moveWarning(path string, err error) string {
+	msg := filepath.Base(path) + " n'a pas pu être rangé"
+	if errors.Is(err, errChanged) {
+		return msg + " car il a changé ou n'est plus disponible."
+	}
+	for _, cause := range []error{errStreamList, errStreamLimit, errStreamRead, errStreamCopy} {
+		if errors.Is(err, cause) {
+			return msg + " car " + cause.Error() + "."
+		}
+	}
+	return msg + "."
+}
+
 // Recommencer laisserait un temporaire de plus.
 var errLeft = errors.New("fichier temporaire impossible à retirer")
 
@@ -152,6 +197,10 @@ func cleanupTemp(path string, cause error) error {
 // de l'original. Après publication de la copie, aucun nettoyage par nom
 // ni nouvelle tentative n'est effectué si l'état du déplacement est incertain.
 func copyThenRemove(src, dst string, before fs.FileInfo) (err error) {
+	return copyPage(src, dst, before, nil)
+}
+
+func copyPage(src, dst string, before fs.FileInfo, after *fs.FileInfo) (err error) {
 	// Relevé par le chemin, comme celui d'avant le retrait : un partage peut donner une
 	// date un peu différente pour un fichier ouvert, et l'original paraîtrait changé à
 	// chaque fois. Relevé avant l'ouverture : tout ce qui suit se verra.
@@ -202,9 +251,13 @@ func copyThenRemove(src, dst string, before fs.FileInfo) (err error) {
 	if err = verify(copied, digest); err != nil {
 		return err
 	}
+	streamsMatch, err := copyStreams(src, copied)
+	if err != nil {
+		return err
+	}
 	markZone(copied, zoneOf(src))                   // d'abord : cela change la date, et la lecture seule l'empêcherait
+	zone := zoneOf(copied)                          // la destination peut ne pas accepter la marque
 	os.Chtimes(copied, time.Time{}, info.ModTime()) // garder la date de la photo, si possible
-	zone := zoneOf(copied)
 	if err = rename(copied, dst); errors.Is(err, errMoveResidual) {
 		keep = true // les deux noms résiduels sont à examiner, aucun nettoyage
 		return err
@@ -223,6 +276,9 @@ func copyThenRemove(src, dst string, before fs.FileInfo) (err error) {
 	if err != nil || !os.SameFile(published, published) { // fixe l'identité sous Windows
 		return residual
 	}
+	if after != nil {
+		*after = published
+	}
 	if locked {
 		if _, err := in.Seek(0, io.SeekStart); err != nil || checkHash(in, digest) != nil {
 			return residual
@@ -235,7 +291,7 @@ func copyThenRemove(src, dst string, before fs.FileInfo) (err error) {
 		return residual
 	}
 	// Contrôler les deux noms au plus près du retrait.
-	if changed(dst, published) || changed(src, info) {
+	if !streamsMatch(src) || !streamsMatch(dst) || changed(dst, published) || changed(src, info) {
 		return residual
 	}
 	if locked {
@@ -249,6 +305,7 @@ func copyThenRemove(src, dst string, before fs.FileInfo) (err error) {
 		// Seul un refus explicite de la primitive permet le repli par nom.
 		if !errors.Is(err, errors.ErrUnsupported) || in.Close() != nil ||
 			verifySource(src, digest) != nil || sameHash(dst, digest) != nil ||
+			!streamsMatch(src) || !streamsMatch(dst) ||
 			changed(dst, published) || changed(src, info) {
 			return residual
 		}

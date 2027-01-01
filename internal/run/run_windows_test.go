@@ -599,8 +599,8 @@ func forceProbe(t *testing.T, err error) {
 	t.Cleanup(func() { probe = old })
 }
 
-// Seul un fichier occupé bloque le document : un autre refus (pas le droit de
-// déplacer) n'empêche pas de faire le PDF.
+// Un fichier occupé bloque la conversion. Un refus de droits bloque seulement
+// le rangement. Les autres erreurs de l'essai laissent tenter le déplacement.
 func TestExecuteResultatDeLEssai(t *testing.T) {
 	for err, blocked := range map[error]bool{
 		windows.ERROR_SHARING_VIOLATION: true,
@@ -621,6 +621,14 @@ func TestExecuteResultatDeLEssai(t *testing.T) {
 					t.Errorf("code %d, %+v", res.ExitCode(), res)
 				}
 				wantNames(t, in, "v.jpg", "v (2).png")
+			} else if err == windows.ERROR_ACCESS_DENIED {
+				if len(res.Made) != 1 || res.Made[0].Pages != 2 || len(res.Warnings) != 1 ||
+					len(res.Unmoved) != 2 || res.ExitCode() != 1 || res.ManualReview {
+					t.Errorf("code %d, %+v", res.ExitCode(), res)
+				}
+				wantNames(t, in, "v.jpg", "v (2).png")
+				wantNames(t, o.Done)
+				wantNames(t, o.Out, "v.pdf")
 			} else if len(res.Made) != 1 || res.Made[0].Pages != 2 || res.ExitCode() != 0 {
 				t.Errorf("code %d, %+v", res.ExitCode(), res)
 			}
@@ -640,7 +648,7 @@ func TestExecuteSansDroitDeDeplacer(t *testing.T) {
 
 	res := execute(t, o)
 
-	want := []string{"PDF créé, mais v.jpg n'a pas pu être rangé.", "PDF créé, mais v (2).png n'a pas pu être rangé."}
+	want := []string{"PDF créé, mais v.jpg n'a pas pu être rangé."}
 	if len(res.Made) != 1 || res.Made[0].Pages != 2 || len(res.Skipped) != 0 || !reflect.DeepEqual(res.Warnings, want) || res.ExitCode() != 1 {
 		t.Errorf("code %d, %+v", res.ExitCode(), res)
 	}

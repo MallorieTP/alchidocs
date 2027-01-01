@@ -35,27 +35,44 @@ type Config struct {
 	Quality               imgload.Quality
 }
 
-// Default rend les réglages sans fichier : le dossier de l'exécutable et ses
-// sous-dossiers.
-func Default(exeDir string) Config {
+func defaults(base string) Config {
 	return Config{
-		In:      resolve(exeDir, "."),
-		Out:     resolve(exeDir, "PDF"),
-		Done:    resolve(exeDir, "Traités"),
-		Errors:  resolve(exeDir, "Erreurs"),
+		In:      resolve(base, "."),
+		Out:     resolve(base, "PDF"),
+		Done:    resolve(base, "Traités"),
+		Errors:  resolve(base, "Erreurs"),
 		Quality: imgload.Light,
 	}
 }
 
-// Load rend les réglages de Default, complétés par exeDir\alchidocs.ini, puis par
+// Load rend les réglages par défaut, complétés par exeDir\alchidocs.ini, puis par
 // userDir\alchidocs.ini : la valeur que donne ce dernier l'emporte. L'un et l'autre
-// peuvent manquer. Les chemins relatifs partent toujours de exeDir.
+// peuvent manquer. Les chemins relatifs partent de l'entrée par défaut.
 func Load(exeDir, userDir string) (Config, error) {
-	c := Default(exeDir)
+	return LoadForPreview(exeDir, userDir, false)
+}
+
+// LoadForPreview crée l'entrée par défaut du paquet uniquement si l'aperçu
+// doit lire ce dossier. Une entrée personnalisée reste à la charge de l'utilisateur.
+func LoadForPreview(exeDir, userDir string, prepare bool) (Config, error) {
+	packaged := Packaged()
+	base, err := documentDir(exeDir, packaged)
+	if err != nil {
+		return Config{}, err
+	}
+	c, err := loadFiles(exeDir, userDir, base)
+	if err == nil && prepare && packaged && c.In == base {
+		err = os.MkdirAll(base, 0o700)
+	}
+	return c, err
+}
+
+func loadFiles(exeDir, userDir, base string) (Config, error) {
+	c := defaults(base)
 	for _, f := range []iniFile{exeFile(exeDir), userFile(userDir)} {
 		data, err := f.load()
 		if err == nil {
-			_, err = f.parse(exeDir, data, &c)
+			_, err = f.parse(base, data, &c)
 		}
 		if err != nil {
 			return c, err
@@ -184,7 +201,7 @@ func short(text string) string {
 	return text
 }
 
-// resolve fait partir un chemin relatif du dossier de l'exécutable.
+// resolve fait partir un chemin relatif de l'entrée par défaut.
 func resolve(exeDir, path string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)

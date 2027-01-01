@@ -74,7 +74,7 @@ func (r *Result) report(o Options, start time.Time) {
 	}
 
 	name := filepath.Base(path)
-	switch err := appendReport(path, rows); {
+	switch err := o.appendReport(rows); {
 	case errors.Is(err, errForeign):
 		r.Warnings = append(r.Warnings, fmt.Sprintf("Le fichier de suivi %s existe déjà et n'est pas un fichier de suivi : rien n'y a été écrit.", name))
 	case errors.Is(err, plainfile.ErrSpecial):
@@ -89,8 +89,9 @@ func (r *Result) report(o Options, start time.Time) {
 // appendReport ajoute les lignes en une seule écriture, à la fin : un échec ne
 // laisse pas un lancement à moitié noté, et deux lancements simultanés ne mêlent
 // pas leurs lignes. Un fichier absent ou vide reçoit d'abord l'entête.
-func appendReport(path string, rows [][]string) (err error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+func (o Options) appendReport(rows [][]string) (err error) {
+	path := o.Report
+	if err := o.makeDirectory(filepath.Dir(path)); err != nil {
 		return err
 	}
 	f, err := plainfile.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o644)

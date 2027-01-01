@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap5 rescap">
+  <Identity Name="Alchidocs" ProcessorArchitecture="x64" Version="VERSION" Publisher="EDITEUR" />
+  <Properties>
+    <DisplayName>Alchidocs</DisplayName>
+    <PublisherDisplayName>EDITEUR</PublisherDisplayName>
+    <Logo>Images\Logo50.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="fr-FR" />
+  </Resources>
+  <Applications>
+    <Application Id="Alchidocs" Executable="alchidocs.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Alchidocs" Description="Transformer des images en PDF"
+                          BackgroundColor="transparent" Square44x44Logo="Images\Logo44.png"
+                          Square150x150Logo="Images\Logo150.png" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="alchidocs.exe"
+                        EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="alchidocs.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

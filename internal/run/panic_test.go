@@ -45,8 +45,8 @@ func TestExecutePanique(t *testing.T) {
 	}
 }
 
-// Une panique pendant le rangement vaut un rangement impossible : le PDF fait est
-// annoncé, et chaque original a son sort.
+// Une panique pendant le rangement du groupe impose une vérification.
+// Le PDF est annoncé et la page suivante ne part pas seule.
 func TestExecutePaniqueAuRangement(t *testing.T) {
 	in, o := dirs(t)
 	put(t, "petit.jpg", filepath.Join(in, "a.jpg"))
@@ -63,9 +63,10 @@ func TestExecutePaniqueAuRangement(t *testing.T) {
 
 	res := execute(t, o)
 
-	if len(res.Made) != 1 || len(res.Unmoved) != 1 || len(res.Warnings) != 2 || !reflect.DeepEqual(reasons(res), map[string]string{"notes.docx": unsupported}) {
+	if len(res.Made) != 1 || res.Made[0].Pages != 2 || !res.ManualReview || len(res.Unmoved) != 2 || len(res.Warnings) != 2 || !reflect.DeepEqual(reasons(res), map[string]string{"notes.docx": unsupported}) {
 		t.Errorf("%+v", res)
 	}
-	wantNames(t, in, "a.jpg", "notes.docx")
-	wantNames(t, o.Done, "a (2).jpg")
+	wantNames(t, in, "a.jpg", "a (2).jpg", "notes.docx")
+	wantNames(t, o.Done)
+	wantNames(t, o.Errors)
 }

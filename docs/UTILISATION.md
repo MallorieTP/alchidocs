@@ -23,7 +23,7 @@ if ((Get-FileHash essai-entree/petit.jpg -Algorithm SHA256).Hash -ne $avant) { t
 Get-ChildItem essai-sortie -File
 ```
 
-Linux 64 bits, après compilation locale avec `go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.4.1" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
+Linux 64 bits, après compilation locale avec `go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.4.2" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
 
 ```sh
 set -e
@@ -70,13 +70,15 @@ Le bilan `--json` contient `made` (PDF déclarés créés et leurs sources), `sk
 En particulier, après un déplacement incomplet ou dont le résultat ne peut être confirmé :
 
 - Le programme conserve les noms résiduels signalés dans l'avertissement au lieu de recommencer le déplacement ou de supprimer automatiquement une copie potentiellement utile. Les PDF précédemment créés restent à examiner.
-- Le lot en cours s'arrête ; si la surveillance était active, elle s'arrête avec un résultat non nul. Il n'y a pas de reprise automatique dans cette session. **Le prochain lancement n'est pas bloqué par un verrou persistant.**
+- Le lot en cours s’arrête. Si la surveillance était active, elle s’arrête avec un résultat non nul. Un redémarrage immédiat est possible. Si une reprise reste en attente, la surveillance attend le retour du dossier `Erreurs`. Si la note annoncée manque ou si un nom marqué est présent en entrée, elle demande une vérification manuelle sans déplacer les pages du groupe. Si le journal signale une note abîmée, suivez les [consignes de reprise](GUIDE-COMPLET.md#un-document-qui-fait-tomber-le-programme).
 - Lisez les noms indiqués dans le bilan ou le journal. Ne supprimez, ne renommez et ne déplacez automatiquement aucun des fichiers signalés. Gardez les copies et vérifiez lesquelles existent, leur taille, leur contenu, leur empreinte SHA-256 si elles sont lisibles, et les droits des dossiers. Vérifiez le PDF indépendamment. Si le résultat demeure incertain, laissez les fichiers en place et demandez une assistance.
 - Une fois la situation comprise, réalisez une nouvelle recette dans des dossiers fictifs séparés, sans réintroduire un document déjà traité par erreur. Ne relancez ni un lot entier ni une surveillance à l'aveugle.
 
 ## Limites du rangement
 
-Entre deux disques, la copie conserve le contenu du fichier et, si le disque de destination le permet, sa date de modification, ses attributs et la marque « venu d'Internet ». **Les autres flux de données NTFS ne sont pas copiés.** Si ces flux comptent pour vous, gardez l'original sur son disque.
+Le programme contrôle toutes les pages avant de les ranger dans `Traités` ou `Erreurs`. Si une page bloque le rangement, un avertissement la nomme. Le PDF déjà créé reste disponible. Le programme tente de remettre les pages déjà déplacées sous leur nom d'origine, sans remplacer de fichier. Si le résultat est incertain, il s'arrête pour une vérification manuelle.
+
+Sous Windows, un fichier peut contenir des données supplémentaires appelées flux nommés. Entre deux disques, le programme reprend la marque « venu d'Internet » si la destination le permet. Si elle ne l’accepte pas, le rangement continue. Le programme copie et vérifie les autres flux, dans la limite de 64 flux et de 64 Mio au total par fichier. Si la destination refuse ces flux ou si une limite est dépassée, l'original reste en place. La copie reprend si possible la date de modification et les attributs.
 
 Le programme fait des contrôles de déplacement sans remplacement et vérifie une copie avant d'essayer de retirer l'original lorsqu'un déplacement entre volumes nécessite une copie. Cela ne constitue pas un système de sauvegarde, une transaction multi-fichiers, une garantie contre une coupure de courant ou un autre processus modifiant des fichiers au même moment. Travaillez dans des dossiers non partagés en écriture et ne testez jamais sur l'unique exemplaire d'un document.
 

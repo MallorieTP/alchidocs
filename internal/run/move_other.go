@@ -49,6 +49,11 @@ func zoneOf(string) int { return 0 }
 
 func markZone(string, int) {}
 
+func checkStreams(string, string) error { return nil }
+func copyStreams(string, string) (func(string) bool, error) {
+	return func(string) bool { return true }, nil
+}
+
 // probeMove dit si le dossier du fichier permet de l'en retirer. Hors de Windows, un
 // fichier ouvert ailleurs peut être renommé.
 func probeMove(path string) error {

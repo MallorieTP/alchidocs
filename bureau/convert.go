@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"alchidocs/internal/plainfile"
@@ -75,9 +76,23 @@ func prepare(ctx context.Context, path string, data []byte, renderer func(contex
 	return pdf, i.note(), "", nil
 }
 
+func signCount(n int) string {
+	if n == 1 {
+		return "1 signe"
+	}
+	return fmt.Sprintf("%d signes", n)
+}
+
 func (i *inspection) note() string {
 	note := run.WordNotice
 	initial := note
+	if i.unmapped > 0 {
+		if i.unmapped == 1 {
+			note += " 1 signe n'a pas pu être dessiné, faute de police adaptée. Il manque dans le PDF ou y apparaît comme une case vide."
+		} else {
+			note += " " + signCount(i.unmapped) + " n'ont pas pu être dessinés, faute de police adaptée. Ils manquent dans le PDF ou y apparaissent comme des cases vides."
+		}
+	}
 	note += i.features.notice()
 	for _, warning := range i.warnings {
 		note += " " + warning + "."

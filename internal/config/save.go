@@ -11,12 +11,16 @@ import (
 
 // Save écrit les quatre dossiers et le choix OCR de c dans le fichier personnel, celui de userDir, créé
 // au besoin ; les autres réglages de c ne sont pas regardés. Si c.In est vide, l'entrée
-// n'est pas écrite. Un dossier placé dans celui du programme est écrit en chemin
+// n'est pas écrite. Un dossier placé dans l'entrée par défaut est écrit en chemin
 // relatif : l'ensemble peut être déplacé. Seules les lignes des dossiers et du choix OCR qui ne sont
 // plus ceux que rend Load sont réécrites, les clés absentes sont ajoutées à la fin ;
 // sans changement, rien n'est écrit ni créé (changed est faux).
 func Save(exeDir, userDir string, c Config) (changed bool, err error) {
-	given, err := Load(exeDir, "") // sans le fichier personnel
+	base, err := documentDir(exeDir, Packaged())
+	if err != nil {
+		return false, err
+	}
+	given, err := loadFiles(exeDir, "", base) // sans le fichier personnel
 	if err != nil {
 		return false, err
 	}
@@ -26,7 +30,7 @@ func Save(exeDir, userDir string, c Config) (changed bool, err error) {
 		return false, err
 	}
 	old := given
-	at, err := user.parse(exeDir, data, &old)
+	at, err := user.parse(base, data, &old)
 	if err != nil {
 		return false, err
 	}
@@ -56,7 +60,7 @@ func Save(exeDir, userDir string, c Config) (changed bool, err error) {
 		changed = true
 		value := f.after
 		if f.key != "ocr" {
-			value = relative(exeDir, value)
+			value = relative(base, value)
 		}
 		line := f.key + " = " + value
 		i, found := at[f.key]
@@ -85,7 +89,7 @@ func Save(exeDir, userDir string, c Config) (changed bool, err error) {
 	// travailler le prochain lancement ailleurs : mieux vaut ne rien écrire.
 	user.name = user.path // Le texte à écrire concerne toujours le nouveau fichier.
 	again := given
-	if _, err := user.parse(exeDir, []byte(text), &again); err != nil {
+	if _, err := user.parse(base, []byte(text), &again); err != nil {
 		return false, err
 	}
 	if again.OCR != c.OCR || !slices.EqualFunc([]string{again.In, again.Out, again.Done, again.Errors},

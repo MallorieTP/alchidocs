@@ -71,6 +71,10 @@ type Options struct {
 	Begin func(doc []Entry)
 	End   func()
 
+	// BeforeMove inscrit dans la note le départ de la page i du groupe.
+	// Une erreur impose un arrêt avant de toucher à cette page.
+	BeforeMove func(i int) error
+
 	// Finish fait finir le document en cours quand le contexte est annulé. Sinon, il
 	// est abandonné : ses fichiers restent en place.
 	Finish bool
@@ -132,10 +136,10 @@ type Result struct {
 	// bilan. L'appelant le connaît : il n'est pas dans le JSON.
 	ReportWritten string `json:"-"`
 
-	// Originaux convertis mais restés en place, chacun avec un avertissement.
+	// Originaux convertis mais restés en place, avec un avertissement par document.
 	Unmoved []Unmoved `json:"-"`
 
-	// Fichiers refusés que les droits empêchent de ranger, chacun avec un avertissement.
+	// Fichiers refusés que les droits empêchent de ranger.
 	Stuck []Unmoved `json:"-"`
 
 	Held int `json:"-"` // documents que Ready a fait attendre
@@ -360,7 +364,8 @@ func Execute(ctx context.Context, o Options) (Result, error) {
 			case res.leaveAway([]string{path}, nil, o.Errors, map[int]string{}):
 				settled(1)
 			default:
-				res.skip(o, path, unsupported, false, f.infos[name])
+				res.Skipped = append(res.Skipped, Skipped{File: path, Reason: unsupported})
+				res.tidyGroup([]string{path}, []fs.FileInfo{f.infos[name]}, o, false)
 				if res.ManualReview {
 					res.report(o, start)
 					return res, nil
@@ -401,6 +406,8 @@ func Execute(ctx context.Context, o Options) (Result, error) {
 // SetAside range des fichiers dans « Erreurs » sans les lire, avec cette raison, et les
 // note dans le fichier de suivi. Un dossier, un lien, un nom réservé ou un fichier qui
 // n'est plus celui que la liste a vu n'est pas touché, seulement signalé.
+// Avec BeforeMove, la liste vient d'une seule note. La page qui donnait son
+// nom au groupe peut déjà être rangée, il ne faut pas refaire les groupes.
 func SetAside(o Options, paths []string, reason string) (Result, error) {
 	res := Result{Made: []Made{}, Skipped: []Skipped{}, Warnings: []string{}}
 	start := now()
@@ -415,18 +422,41 @@ func SetAside(o Options, paths []string, reason string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	blocked := o.blocked(paths)
+foldersLoop:
 	for _, f := range folders {
-		for _, name := range f.names {
-			path := filepath.Join(f.dir, name)
-			// Un lien a pu prendre sa place : ce serait lui, ou un autre fichier, qui serait rangé.
-			switch info, err := plainfile.Lstat(path); {
-			case err != nil:
-				res.Skipped = append(res.Skipped, Skipped{File: path, Reason: awayReason(err)})
-			case !sameState(info, f.infos[name]):
-				res.Skipped = append(res.Skipped, Skipped{File: path, Reason: changing})
-			default:
-				res.skip(o, path, reason, blocked, info)
+		if o.BeforeMove != nil && len(f.names) != len(paths) {
+			// Une page a disparu de la liste des fichiers ordinaires.
+			break
+		}
+		docs := []group.Group{{Files: f.names}}
+		if o.BeforeMove == nil {
+			docs = documentGroups(f.names, o.Group)
+		}
+		for _, doc := range docs {
+			away := map[int]string{}
+			var pages []string
+			var before []fs.FileInfo
+			for i, name := range doc.Files {
+				path := filepath.Join(f.dir, name)
+				pages = append(pages, path)
+				before = append(before, f.infos[name])
+				switch info, err := plainfile.Lstat(path); {
+				case err != nil:
+					away[i] = awayReason(err)
+				case !sameState(info, before[i]) || !os.SameFile(info, before[i]):
+					away[i] = changing
+				}
+			}
+			if len(away) > 0 {
+				res.leaveGroup(pages, away)
+				continue
+			}
+			for _, path := range pages {
+				res.Skipped = append(res.Skipped, Skipped{File: path, Reason: reason})
+			}
+			res.tidyGroup(pages, before, o, false)
+			if res.ManualReview {
+				break foldersLoop
 			}
 		}
 	}
@@ -434,9 +464,13 @@ func SetAside(o Options, paths []string, reason string) (Result, error) {
 	return res, nil
 }
 
+// resuming distingue une note de reprise d'une simple liste de fichiers.
+func (o Options) resuming() bool { return o.FilesOnly && o.BeforeMove != nil }
+
 // hold crée les dossiers dests (vide : aucun) et les tient jusqu'à l'appel de release :
 // Windows refuse alors qu'un autre programme mette une jonction à la place de l'un d'eux,
 // ou d'un dossier au-dessus (voir pin). Linux ne le refuse pas.
+// En reprise, le dossier de la note doit encore être là.
 func (o Options) hold(dests ...string) (release func(), err error) {
 	held := map[string]*os.File{}
 	release = func() {
@@ -454,7 +488,11 @@ func (o Options) hold(dests ...string) (release func(), err error) {
 		if dest == "" || held[dest] != nil {
 			continue
 		}
-		if err := o.makeDirectory(dest); err != nil {
+		if o.resuming() && dest == o.Errors {
+			if info, err := os.Stat(dest); err != nil || !info.IsDir() {
+				return release, fmt.Errorf("Le dossier « Erreurs » est introuvable (%s).", dest)
+			}
+		} else if err := o.makeDirectory(dest); err != nil {
 			return release, fmt.Errorf("Impossible de créer le dossier : %s", dest)
 		}
 		f, err := pin(dest)
@@ -497,6 +535,13 @@ func (o Options) hold(dests ...string) (release func(), err error) {
 
 // makeDirectory confines MCP-created directories at the filesystem API, not just a string check.
 func (o Options) makeDirectory(dest string) error {
+	// Créer les sous-dossiers depuis « Erreurs » ouvert. Si le partage
+	// disparaît, ni le journal ni le suivi ne doivent le recréer.
+	if len(o.Roots) == 0 && o.Errors != "" && (o.resuming() || dest == parent(o.Log)) {
+		if base, _ := below(o.Errors, dest); base != "" {
+			o.Roots = []string{base}
+		}
+	}
 	if len(o.Roots) == 0 {
 		return os.MkdirAll(dest, 0o755)
 	}
@@ -537,13 +582,37 @@ func (o Options) inside(file string) string {
 	return ""
 }
 
-// HoldLog fait les contrôles de Preview, puis crée le dossier du journal et le tient
-// jusqu'à l'appel de release, s'il est sous celui des originaux (voir hold).
-func HoldLog(o Options) (release func(), err error) {
-	if _, _, err := list(&o); err != nil {
-		return func() {}, err
+// LogInErrors indique si l’ouverture du journal doit attendre « Erreurs ».
+func (o Options) LogInErrors() bool {
+	if o.Log == "" || o.Errors == "" {
+		return false
 	}
-	return o.hold(o.inside(o.Log))
+	dir, err := filepath.Abs(o.Errors)
+	log, logErr := filepath.Abs(o.Log)
+	if err != nil || logErr != nil {
+		return false
+	}
+	base, _ := below(dir, parent(log))
+	return base != ""
+}
+
+// HoldLog fait les contrôles de Preview, puis crée le dossier du journal et le tient
+// jusqu'à l'appel de release, s'il est sous celui des originaux ou dans « Erreurs » (voir hold).
+// wait indique que la surveillance doit attendre le retour de « Erreurs ».
+func HoldLog(o Options) (release func(), wait bool, err error) {
+	if _, _, err := list(&o); err != nil {
+		return func() {}, false, err
+	}
+	dest := o.inside(o.Log)
+	if o.LogInErrors() {
+		dest = parent(o.Log)
+		if _, err := os.Stat(o.Errors); err != nil {
+			// Faire les contrôles sans créer le dossier avant de lire la marque.
+			dest, wait = "", true
+		}
+	}
+	release, err = o.hold(dest)
+	return release, wait, err
 }
 
 // Preview annonce ce qu'Execute ferait, avec les mêmes refus, sans rien créer,
@@ -759,6 +828,11 @@ func list(o *Options) (folders []folder, ignoredFiles []Skipped, err error) {
 		again := slices.ContainsFunc(seen[id], func(f found) bool {
 			return f.path == path || f.turn != turn && os.SameFile(f.info, info)
 		})
+		// SetAside doit reconnaître un remplacement à taille et date égales.
+		// Sous Windows, fixer l'identité avant de poursuivre la liste.
+		if o.FilesOnly && reason == "" && !os.SameFile(info, info) {
+			reason = changing
+		}
 		if again || reason == "" && o.Skip != nil && o.Skip(path, info) {
 			return
 		}
@@ -1054,6 +1128,9 @@ func documentGroups(names []string, enabled bool) []group.Group {
 	return groups
 }
 
+// PageName reconnaît aussi une page notée par la version bureautique.
+func PageName(name string) bool { return convertible(name) || WordFile(name) }
+
 // convertible dit si l'extension est celle d'une image prise en charge ou d'un PDF.
 func convertible(name string) bool {
 	return imgload.Supported(filepath.Ext(name)) || isPDF(name) || additional(name)
@@ -1250,8 +1327,8 @@ func (r *Result) convert(ctx context.Context, o Options, dir string, g group.Gro
 	}
 	var pdf string
 	if err == nil {
-		// La fabrication peut durer : le PDF ne doit pas être publié si un original
-		// a changé entre-temps.
+		// Le délai arrête une fabrication trop longue. Si le PDF est terminé
+		// quand le délai expire, on le publie sauf si un original a changé.
 		if r.leaveAway(paths, before, o.Done, away) {
 			if err := cleanupTemp(tmp, nil); err != nil {
 				r.review(err, paths...)
@@ -1307,24 +1384,7 @@ func (r *Result) convert(ctx context.Context, o Options, dir string, g group.Gro
 		reading.setNotice()
 	}
 	r.Made = append(r.Made, Made{Office: office, OCR: reading, PDF: pdf, Pages: pages, Sources: paths})
-	if o.Done == "" {
-		return
-	}
-	for i, path := range paths {
-		var err error
-		if !r.ManualReview {
-			err = tidy(path, o.Done, before[i])
-		}
-		if errors.Is(err, errChanged) { // la nouvelle version n'est pas dans le PDF
-			r.Skipped = append(r.Skipped, Skipped{File: path, Reason: changing})
-		} else if err != nil || r.ManualReview {
-			r.Unmoved = append(r.Unmoved, Unmoved{Path: path, Info: before[i]})
-			r.Warnings = append(r.Warnings, fmt.Sprintf("PDF créé, mais %s n'a pas pu être rangé.", filepath.Base(path)))
-			if needsReview(err) {
-				r.review(err)
-			}
-		}
-	}
+	r.tidyGroup(paths, before, o, true)
 }
 
 // weight rend ce qu'une source tient en mémoire : le PDF reçu, ou ses pages encodées.
@@ -1519,23 +1579,14 @@ func (r *Result) skipGroup(o Options, paths []string, before []fs.FileInfo, bad 
 	default:
 		incomplete += " : " + reason
 	}
-	blocked := o.blocked(paths)
 	for i, path := range paths {
 		reason := bad[i]
 		if reason == "" {
 			reason = incomplete
 		}
-		r.skip(o, path, reason, blocked, before[i])
+		r.Skipped = append(r.Skipped, Skipped{File: path, Reason: reason})
 	}
-}
-
-// blocked dit si les droits retiennent à sa place l'une des pages d'un document refusé : les
-// autres restent alors avec elle. Réparée, elle donnerait sinon un PDF à elle seule.
-func (o Options) blocked(paths []string) bool {
-	return o.Errors != "" && slices.ContainsFunc(paths, func(path string) bool {
-		_, err := plainfile.Lstat(path) // Windows refuse d'essayer un dossier
-		return err == nil && errors.Is(probe(path), fs.ErrPermission)
-	})
+	r.tidyGroup(paths, before, o, false)
 }
 
 // inUse dit si l'essai de déplacement échoue parce qu'un autre programme tient le
@@ -1594,31 +1645,6 @@ func (r *Result) leaveGroup(paths []string, away map[int]string) {
 			reason = fmt.Sprintf("document laissé en place : %s est indisponible", filepath.Base(paths[first]))
 		}
 		r.Skipped = append(r.Skipped, Skipped{File: path, Reason: reason})
-	}
-}
-
-// skip note un fichier non converti et le range dans « Erreurs », sauf s'il change
-// encore. blocked : il ne peut pas l'être, ce n'est pas essayé.
-func (r *Result) skip(o Options, path, reason string, blocked bool, before fs.FileInfo) {
-	var err error
-	// Après un arrêt, signaler les pages restantes sans tenter de les déplacer.
-	if !blocked && !r.ManualReview && o.Errors != "" {
-		err = tidy(path, o.Errors, before)
-	}
-	if errors.Is(err, errChanged) {
-		reason, err = changing, nil
-	}
-	r.Skipped = append(r.Skipped, Skipped{File: path, Reason: reason})
-	if err != nil || blocked || r.ManualReview {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("%s n'a pas pu être rangé.", filepath.Base(path)))
-		if needsReview(err) {
-			r.review(err)
-		}
-	}
-	// Un autre échec (fichier pris par un programme, « Erreurs » coupé ou protégé) peut passer.
-	blocked = blocked || r.ManualReview || errors.Is(err, fs.ErrPermission) && errors.Is(probe(path), fs.ErrPermission)
-	if before != nil && blocked {
-		r.Stuck = append(r.Stuck, Unmoved{Path: path, Info: before})
 	}
 }
 

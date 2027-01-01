@@ -67,6 +67,8 @@ Le déplacement d'un original se fait par renommage. Entre deux disques, le prog
 
 ## Pour un service informatique
 
+Votre organisation peut [fabriquer et signer son paquet Windows MSIX](docs/VERSION-INSTALLEE.md) à partir du fichier simple compatible.
+
 Le détail, avec les fichiers et les fonctions du code pour chaque point, est dans [docs/SERVICE-INFORMATIQUE.md](docs/SERVICE-INFORMATIQUE.md). En résumé :
 
 | Point | Ce qui est établi | Comment |
@@ -79,15 +81,15 @@ Le détail, avec les fichiers et les fonctions du code pour chaque point, est da
 | Bibliothèques Windows | Au démarrage, il demande à Windows de ne chercher les DLL que dans le dossier du système, pas dans le sien ni dans le dossier courant. | `cmd/alchidocs/dll_windows.go`. |
 | Ce qu'il écrit | Les dossiers choisis, des fichiers temporaires à côté des PDF et des copies, et ses réglages dans `%LOCALAPPDATA%\Alchidocs\alchidocs.ini`. Un fichier `alchidocs.ini` posé à côté du programme donne des réglages communs. Les images illisibles vont dans `Erreurs`. Les PDF reçus restent en place au double-clic. | Lecture du code ; réglages communs et rangement essayés le 31/12/2026. |
 | Quatre usages, un seul fichier | Double-clic, ligne de commande, serveur pour un assistant (`mcp --root`), surveillance d'un dossier (`--watch`). L'empreinte du fichier ne les distingue pas. | `alchidocs.exe --help`. |
-| Fabrication | Go 1.27.5, sans code C, sans assembleur dans les décodeurs. Les mêmes sources redonnent le même fichier à l'octet près. | Vérifié le 31/12/2026 sur le même poste, version 0.4.1 : trois compilations dans trois dossiers, celle de `build.ps1` et les deux de `scripts/version/verifier-reproductible.ps1`. Même constat sur les versions 0.1.0, 0.2.0, 0.3.0 et 0.4.0. Non vérifié sur un autre poste. |
-| Composants | 19 bibliothèques, toutes en Go, listées avec leur version dans `go.mod`. Aucune faille connue atteinte. | `govulncheck` du 31/12/2026 sur la version 0.4.1 : « No vulnerabilities found ». Un contrôle sans alerte ne garantit pas l'absence de faille. |
-| Essais | 983 réussis, 5 ignorés, 0 échec sous Windows 11, y compris les essais qui ouvrent de vraies fenêtres et ceux qui lisent du texte avec le moteur de Windows. Sous Linux, dans un conteneur limité à 4 Go, tous les paquets passent. Sur la forge de développement, une demande de fusion ou un lancement manuel déclenche les essais Linux, les analyses Go pour Linux et Windows et la compilation croisée pour Windows. Sur le dépôt public GitHub, le workflow prévoit des essais Linux et Windows à chaque envoi et pour les demandes de fusion vers main. Dix séances d'essais par fichiers aléatoires de 30 secondes, sur la version 0.2.0 : aucun arrêt du programme. | `go test -count=1 -p 1 -tags "noasm purego" ./...` le 31/12/2026 sur la version 0.4.1, avec `ALCHIDOCS_ESSAI_FENETRES=1` et `ALCHIDOCS_ESSAI_OCR=1` sur un poste où le français de Windows est installé. Ces essais couvrent les fenêtres, le moteur français, le diagnostic, le plafond de mémoire et l’arrêt de l’auxiliaire. Sans ces deux variables, les essais correspondants sont ignorés et la liste en est affichée. |
+| Fabrication | Go 1.27.5, sans code C, sans assembleur dans les décodeurs. Les mêmes sources redonnent le même fichier à l'octet près. | Vérifié le 01/01/2027 sur la version 0.4.2 : deux compilations sur le poste de développement, même fichier. Pour la version 0.4.1, les machines Windows et Linux de GitHub ont retrouvé l'empreinte publiée. Le contrôle du dépôt public refait cette comparaison à chaque envoi.|
+| Composants | 19 bibliothèques, toutes en Go, listées avec leur version dans `go.mod`. Aucune faille connue atteinte. | `govulncheck` du 01/01/2027 sur la version 0.4.2 : « No vulnerabilities found ». Un contrôle sans alerte ne garantit pas l'absence de faille. |
+| Essais | 1 081 réussis, 3 ignorés, 0 échec sous Windows 11, y compris les essais qui ouvrent de vraies fenêtres et ceux qui lisent du texte avec le moteur de Windows. Sous Linux, dans un conteneur limité à 4 Go, tous les paquets passent. Sur la forge de développement, une demande de fusion ou un lancement manuel déclenche les essais Linux, les analyses Go pour Linux et Windows et la compilation croisée pour Windows. Sur le dépôt public GitHub, le workflow prévoit des essais Linux et Windows à chaque envoi et pour les demandes de fusion vers main. Dix séances d'essais par fichiers aléatoires de 30 secondes, sur la version 0.2.0 : aucun arrêt du programme. | `go test -count=1 -p 1 -tags "noasm purego" ./...` le 01/01/2027 sur la version 0.4.2, avec `ALCHIDOCS_ESSAI_FENETRES=1`, `ALCHIDOCS_ESSAI_OCR=1` et un second disque NTFS dans `ALCHIDOCS_ESSAI_AUTRE_DISQUE`, sur un poste où le français de Windows est installé. Ces essais couvrent les fenêtres, le moteur français, le diagnostic, le plafond de mémoire et l’arrêt de l’auxiliaire. Sans ces deux variables, les essais correspondants sont ignorés et la liste en est affichée. |
 | Signature | **Le programme n'est pas signé.** Windows peut afficher un avertissement au premier lancement. | Autoriser par empreinte SHA-256 (AppLocker, WDAC), reçue par un autre canal que le fichier. |
 
-Empreinte SHA-256 d'`alchidocs.exe` en version 0.4.1, compilé par `build.ps1` à partir de ces sources :
+Empreinte SHA-256 d'`alchidocs.exe` en version 0.4.2, compilé par `build.ps1` à partir de ces sources :
 
 ```
-2d3563716b7a0f734d72aab9f6de7d3769df98e5b349139ff0c41e0acb8ca0c9
+8239cce60ef9a9cc071d4a39140a917ca659301a2c1bf0da822a19ed6f726448
 ```
 
 Un changement du code change cette empreinte : elle est alors mise à jour ici et dans le [journal](CHANGELOG.md).
