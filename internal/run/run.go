@@ -97,6 +97,7 @@ type Options struct {
 	// FilesOnly : In ne désigne que des fichiers. Un dossier, même derrière un lien, est
 	// signalé comme un fichier spécial et jamais parcouru.
 	FilesOnly bool
+	pdfDrop   bool // un PDF déposé devenu inaccessible reste dans le bilan
 
 	// Roots sont les dossiers dont rien ne doit sortir, vide s'il n'y en a pas. Les dossiers
 	// de sortie, de rangement et du suivi placés dessous sont tenus comme ceux placés sous
@@ -871,6 +872,10 @@ func list(o *Options) (folders []folder, ignoredFiles []Skipped, err error) {
 			info, err = plainfile.Lstat(path)
 		}
 		if err != nil && !errors.Is(err, plainfile.ErrSpecial) || in == "" {
+			if o.pdfDrop && path != "" && isPDF(path) {
+				ignore(path, "PDF introuvable ou inaccessible")
+				continue
+			}
 			return nil, nil, fmt.Errorf("Fichier ou dossier introuvable : %s", in)
 		}
 		dir := path

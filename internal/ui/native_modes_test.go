@@ -10,10 +10,22 @@ import (
 func TestNativeModesUseCommonCatalogue(t *testing.T) {
 	c := conversion.Snapshot()
 	modes := nativeModes(c)
-	if len(modes) != 7 || !nativeLegacyAllowed(modes, 0) || !strings.Contains(modes[0].note, "rangés dans Traités") || !strings.Contains(modes[0].note, "PDF reçus restent en place") {
+	if len(modes) != 8 || !nativeLegacyAllowed(modes, 0) || !strings.Contains(modes[0].note, "rangés dans Traités") || !strings.Contains(modes[0].note, "PDF reçus restent en place") {
 		t.Fatal(modes)
 	}
 	for i, m := range modes[1:] {
+		if i+1 == wordModeIndex {
+			if !m.word || m.excel || m.legacy || m.label != "PDF → Word (modifiable)" || !strings.Contains(m.note, "Objectif : même page, même ligne, même texte") || !strings.Contains(m.note, "Scans") {
+				t.Fatal(m)
+			}
+			continue
+		}
+		if i+1 == excelModeIndex {
+			if !m.excel || m.legacy || m.label != "PDF → Excel (tableaux)" || !strings.Contains(m.note, "quadrillage") {
+				t.Fatal(m)
+			}
+			continue
+		}
 		if nativeLegacyAllowed(modes, i+1) || m.legacy || !strings.Contains(m.label, "indisponible") || !strings.Contains(m.note, "Aucun fichier lu ou déplacé") {
 			t.Fatal(m)
 		}
@@ -27,10 +39,52 @@ func TestNativeModesUseCommonCatalogue(t *testing.T) {
 	if !strings.Contains(modes[4].note, "OCR approximatif") {
 		t.Fatal(modes[4])
 	}
-	if !strings.Contains(modes[6].note, "table vérifiée") {
-		t.Fatal(modes[6])
+	if modes[7].excel || !strings.Contains(modes[7].label, "CSV") {
+		t.Fatal(modes[7])
 	}
 }
+
+func TestExcelCatalogueAmbigu(t *testing.T) {
+	c := conversion.Snapshot()
+	c.Schema = ""
+	if nativeModes(c)[excelModeIndex].excel {
+		t.Fatal("schéma inconnu")
+	}
+	c = conversion.Snapshot()
+	for i, r := range c.Routes {
+		if r.Output == "xlsx" {
+			c.Routes[i].Operational = false
+			if nativeModes(c)[excelModeIndex].excel {
+				t.Fatal("route indisponible")
+			}
+			c.Routes = append(c.Routes, r)
+			if nativeModes(c)[excelModeIndex].excel {
+				t.Fatal("route en double")
+			}
+			return
+		}
+	}
+	t.Fatal("route absente")
+}
+func TestWordCatalogueAmbigu(t *testing.T) {
+	c := conversion.Snapshot()
+	for i, r := range c.Routes {
+		if r.Output != "docx" {
+			continue
+		}
+		c.Routes[i].Operational = false
+		if nativeModes(c)[wordModeIndex].word {
+			t.Fatal("route indisponible")
+		}
+		c.Routes = append(c.Routes, r)
+		if nativeModes(c)[wordModeIndex].word {
+			t.Fatal("route en double")
+		}
+		return
+	}
+	t.Fatal("route absente")
+}
+
 func TestNativeNewOperationalFlagNeverExecutes(t *testing.T) {
 	c := conversion.Snapshot()
 	c.NewRoutesEnabled = true

@@ -124,7 +124,7 @@ var errNoForm = errors.New("fenêtre refusée par Windows")
 
 // ShowForm montre la fenêtre de lancement jusqu'à « Convertir » ou « Fermer ».
 // Lancée sans bureau visible (tâche planifiée), elle n'échoue pas : elle attend.
-func (*Windows) ShowForm(initial cli.Form, check func(cli.Form) (line string, ok bool)) (chosen cli.Form, proceed bool, err error) {
+func (w *Windows) ShowForm(initial cli.Form, check func(cli.Form) (line string, ok bool)) (chosen cli.Form, proceed bool, err error) {
 	// La fenêtre et le choix d'un dossier restent sur un seul thread.
 	prepareDisplay()
 	runtime.LockOSThread()
@@ -140,11 +140,23 @@ func (*Windows) ShowForm(initial cli.Form, check func(cli.Form) (line string, ok
 		return initial, false, err
 	}
 	chosen, proceed = f.run()
+	w.pdfExport = (chosen.Excel || chosen.Word) && proceed
 	return chosen, proceed, nil
 }
 
 // openForm crée et montre la fenêtre.
 func openForm(initial cli.Form, check func(cli.Form) (string, bool)) (*formWindow, error) {
+	f, err := createForm(initial, check)
+	if err != nil {
+		return nil, err
+	}
+	procShowWindow.Call(uintptr(f.hwnd), swShow)
+	procSetForegroundWindow.Call(uintptr(f.hwnd))
+	procSetFocus.Call(uintptr(f.focus))
+	return f, nil
+}
+
+func createForm(initial cli.Form, check func(cli.Form) (string, bool)) (*formWindow, error) {
 	prepareDisplay()
 	f := &formWindow{form: initial, check: check, modes: nativeModes(conversion.Snapshot()), modeIndex: legacyModeIndex}
 	f.rows = [4]formRow{
@@ -191,8 +203,13 @@ func (f *formWindow) create() bool {
 			return false
 		}
 	}
-	result, _, _ := procSendMessage.Call(uintptr(f.modeControl), cbSetCurSel, uintptr(legacyModeIndex), 0)
-	if int32(result) != legacyModeIndex {
+	if f.form.Excel {
+		f.modeIndex = excelModeIndex
+	} else if f.form.Word {
+		f.modeIndex = wordModeIndex
+	}
+	result, _, _ := procSendMessage.Call(uintptr(f.modeControl), cbSetCurSel, uintptr(f.modeIndex), 0)
+	if int(int32(result)) != f.modeIndex {
 		return false
 	}
 	for i := range f.rows {
@@ -235,7 +252,7 @@ func (f *formWindow) create() bool {
 	}
 	f.update(true)
 	switch {
-	case !f.legacySelected():
+	case !f.activeMode():
 		f.focus = f.modeControl
 	case f.allowed:
 		f.focus = f.convert
@@ -244,9 +261,6 @@ func (f *formWindow) create() bool {
 	default:
 		f.focus = f.rows[0].change
 	}
-	procShowWindow.Call(uintptr(f.hwnd), swShow)
-	procSetForegroundWindow.Call(uintptr(f.hwnd))
-	procSetFocus.Call(uintptr(f.focus))
 	return true
 }
 
@@ -280,23 +294,28 @@ func (f *formWindow) end(proceed bool) {
 	if f.ended {
 		return
 	}
-	f.ended, f.proceed = true, proceed && f.allowed && f.legacySelected() && (!run.BureauInstalled() || f.readMode() == f.modeIndex)
-	checked, _, _ := procSendMessage.Call(uintptr(f.group), bmGetCheck, 0, 0)
-	f.form.Group = checked == bstChecked
-	checked, _, _ = procSendMessage.Call(uintptr(f.ocr), bmGetCheck, 0, 0)
-	f.form.OCR = checked == bstChecked
+	f.ended, f.proceed = true, proceed && f.allowed && f.activeMode()
+	if !f.form.Excel && !f.form.Word {
+		checked, _, _ := procSendMessage.Call(uintptr(f.group), bmGetCheck, 0, 0)
+		f.form.Group = checked == bstChecked
+		checked, _, _ = procSendMessage.Call(uintptr(f.ocr), bmGetCheck, 0, 0)
+		f.form.OCR = checked == bstChecked
+	}
 	procPostQuitMessage.Call(0)
 }
 
 // command répond à un bouton, à Entrée ou à Échap.
 func (f *formWindow) command(id uintptr) {
 	switch {
-	case id == idConvert && f.allowed && f.legacySelected(): // Entrée arrive ici même si le bouton est grisé
+	case id == idConvert && f.allowed && f.activeMode(): // Entrée arrive ici même si le bouton est grisé
 		f.end(true)
 	case id == idClose:
 		f.end(false)
-	case id >= idChange && id < idChange+uintptr(len(f.rows)) && f.legacySelected():
+	case id >= idChange && id < idChange+uintptr(len(f.rows)):
 		r := &f.rows[id-idChange]
+		if !f.canChange(r) {
+			return
+		}
 		switch dir, err := choose(f.hwnd, r.prompt, *r.dir); {
 		case err != nil:
 			refuse(f.hwnd)
@@ -307,7 +326,7 @@ func (f *formWindow) command(id uintptr) {
 }
 
 func (f *formWindow) setDir(r *formRow, dir string) {
-	if !f.legacySelected() {
+	if !f.canChange(r) {
 		return
 	}
 	*r.dir = dir
@@ -328,24 +347,62 @@ func (f *formWindow) readMode() int {
 }
 func (f *formWindow) legacySelected() bool { return nativeLegacyAllowed(f.modes, f.readMode()) }
 
+// Un clic peut précéder la notification du changement de conversion.
+func (f *formWindow) activeMode() bool {
+	i := f.readMode()
+	m := nativeModeAt(f.modes, i)
+	return i == f.modeIndex && (nativeLegacyAllowed(f.modes, i) || i == excelModeIndex && m.excel || i == wordModeIndex && m.word)
+}
+
+func (f *formWindow) canChange(r *formRow) bool {
+	if f.ended || !f.activeMode() || r == &f.rows[0] && f.form.Dropped {
+		return false
+	}
+	return f.legacySelected() || r == &f.rows[0] || r == &f.rows[1]
+}
+
 // evaluateForm never scans the historical folder in a new direction.
 func (f *formWindow) evaluateForm() (line string, ok bool) {
-	if !f.legacySelected() {
+	f.form.Excel, f.form.Word = false, false
+	f.form.Bureau = false
+	if !f.activeMode() {
 		return "Conversion indisponible pour ce choix. Rien ne sera lu, converti ou déplacé.", false
 	}
-	f.form.Bureau = run.BureauReady() && f.readMode() == 1
+	f.form.Excel = f.modeIndex == excelModeIndex
+	f.form.Word = f.modeIndex == wordModeIndex
+	f.form.Bureau = f.modeIndex == 1 && run.BureauReady()
 	return f.check(f.form)
 }
 
 // update recalcule la ligne, le droit de convertir et les avertissements.
 func (f *formWindow) update(initial bool) {
+	if f.ended {
+		return
+	}
 	f.modeIndex = f.readMode()
 	legacy := f.legacySelected()
 	mode := nativeModeAt(f.modes, f.modeIndex)
 	setWindowText(f.modeNote, mode.note)
+	out := &f.rows[1]
+	if mode.word {
+		out.label, out.button, out.prompt = "Documents Word créés :", "Changer le dossier des documents…", "Dossier où créer les documents Word :"
+	} else if mode.excel {
+		out.label, out.button, out.prompt = "Classeurs créés :", "Changer le dossier des classeurs…", "Dossier où créer les classeurs :"
+	} else {
+		out.label, out.button, out.prompt = "PDF créés :", "Changer le dossier des PDF…", "Dossier où créer les PDF :"
+	}
+	if f.hwnd != 0 {
+		setWindowText(out.name, out.label)
+		setWindowText(out.change, out.button)
+	}
 	for i, r := range f.rows {
-		enable(r.field, legacy)
-		enable(r.change, legacy && !(i == 0 && f.form.Dropped))
+		on := legacy || (mode.excel || mode.word) && i < 2
+		enable(r.name, on)
+		enable(r.field, on)
+		enable(r.change, on && !(i == 0 && f.form.Dropped))
+	}
+	if f.report != 0 {
+		enable(f.report, legacy)
 	}
 	enable(f.group, legacy)
 	enable(f.ocr, legacy)
@@ -355,7 +412,7 @@ func (f *formWindow) update(initial bool) {
 	setWindowText(f.line, line)
 	enable(f.convert, ok)
 	var list []string
-	if legacy {
+	if legacy || mode.excel || mode.word {
 		list = cli.RemoteWarnings(f.form)
 	}
 	f.warningText = strings.Join(list, "\n")

@@ -23,6 +23,30 @@ type Windows struct{}
 // questions au clavier.
 func (*Windows) ShowForm(form cli.Form, check func(cli.Form) (string, bool)) (chosen cli.Form, proceed bool, err error) {
 	line, ok := check(form)
+	if form.Excel || form.Word {
+		label, note := "PDF → Excel (tableaux)", cli.ExcelNote
+		if form.Word {
+			label, note = "PDF → Word (modifiable)", cli.WordNote
+		}
+		fmt.Printf("%s\n%s\nEntrée : %s\nSortie : %s\n%s\n",
+			label, note, run.Visible(form.In), run.Visible(form.Out), line)
+		if !ok {
+			return form, false, nil
+		}
+		fmt.Print("Convertir ? [O/n, w pour Word, e pour Excel] ")
+		switch answer() {
+		case "w", "word":
+			form.Excel, form.Word = false, true
+		case "e", "excel":
+			form.Excel, form.Word = true, false
+		case "", "o", "oui":
+			return form, true, nil
+		default:
+			return form, false, nil
+		}
+		_, ok = check(form)
+		return form, ok, nil
+	}
 	fmt.Printf("Fichiers à convertir : %s\nPDF créés : %s\nOriginaux convertis : %s\nFichiers en erreur : %s\n%s\n",
 		run.Visible(form.In), run.Visible(form.Out), run.Visible(form.Done), run.Visible(form.Errors), line)
 	if form.Report != "" {
@@ -41,15 +65,19 @@ func (*Windows) ShowForm(form cli.Form, check func(cli.Form) (string, bool)) (ch
 // yes : Entrée ou o vaut oui ; toute autre réponse, ou une entrée fermée, vaut non.
 func yes(question string) bool {
 	fmt.Print(question + " [O/n] ")
-	line, err := stdin.ReadString('\n')
-	if err != nil && line == "" {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(line)) {
+	switch answer() {
 	case "", "o", "oui":
 		return true
 	}
 	return false
+}
+
+func answer() string {
+	line, err := stdin.ReadString('\n')
+	if err != nil && line == "" {
+		return "n"
+	}
+	return strings.ToLower(strings.TrimSpace(line))
 }
 
 func (*Windows) Progress(done, total int) { fmt.Println(progressText(done, total)) }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"alchidocs/internal/cli"
 	"alchidocs/internal/conversion"
 	"alchidocs/internal/run"
 )
@@ -12,9 +13,12 @@ import (
 type nativeMode struct {
 	label, note string
 	legacy      bool
+	excel, word bool
 }
 
 const legacyModeIndex = 0
+const excelModeIndex = 5
+const wordModeIndex = excelModeIndex + 1
 
 // Les métadonnées du catalogue seules ne peuvent pas activer un moteur.
 func nativeModes(c conversion.Catalogue) []nativeMode {
@@ -37,7 +41,7 @@ func nativeModes(c conversion.Catalogue) []nativeMode {
 			}
 		}
 	}
-	l := nativeMode{"Images → PDF (historique)", "Images seulement. Les originaux réussis sont rangés dans Traités ; le dossier Erreurs est utilisé selon les réglages. Les PDF reçus restent en place.", legacy}
+	l := nativeMode{label: "Images → PDF (historique)", note: "Images seulement. Les originaux réussis sont rangés dans Traités ; le dossier Erreurs est utilisé selon les réglages. Les PDF reçus restent en place.", legacy: legacy}
 	if !legacy {
 		l.label = "Images → PDF (catalogue indisponible)"
 		l.note = "Le catalogue ne confirme pas le mode historique. Aucune conversion possible."
@@ -58,27 +62,41 @@ func nativeModes(c conversion.Catalogue) []nativeMode {
 		{"PDF → images (PNG/JPEG)", "Rendu visuel par page, texte non modifiable.", fromPDF("visual", "png", "jpeg")},
 		{"PDF → PowerPoint visuel", "Une image par diapositive, non modifiable.", fromPDF("visual", "pptx")},
 		{"PDF → texte / OCR", "Texte extrait ou OCR approximatif, relecture nécessaire.", fromPDF("text", "txt")},
-		{"PDF → Word modifiable", "Reconstruction éditable approximative, mise en page à contrôler.", fromPDF("editable", "docx")},
-		{"PDF → Excel / CSV modifiable", "Uniquement table vérifiée : cellules à contrôler, aucune formule inventée.", fromPDF("editable", "xlsx", "csv")},
+	}
+	if run.BureauInstalled() {
+		groups = append(groups,
+			group{"PDF → Word modifiable", "Reconstruction éditable approximative, mise en page à contrôler.", fromPDF("editable", "docx")},
+			group{"PDF → Excel / CSV modifiable", "Uniquement table vérifiée : cellules à contrôler, aucune formule inventée.", fromPDF("editable", "xlsx", "csv")})
+	} else {
+		groups = append(groups, group{"PDF → Excel (tableaux)", cli.ExcelNote, fromPDF("editable", "xlsx")},
+			group{"PDF → Word (modifiable)", cli.WordNote, fromPDF("editable", "docx")},
+			group{"PDF → CSV", "Export CSV non disponible.", fromPDF("editable", "csv")})
 	}
 	modes := []nativeMode{l}
 	for _, g := range groups {
 		count := 0
+		available := false
 		if valid {
 			for _, route := range c.Routes {
 				if g.match(route) {
 					count++
+					available = route.State == conversion.Available && route.Operational
 				}
 			}
+		}
+		i := len(modes)
+		if (i == excelModeIndex || i == wordModeIndex) && !run.BureauInstalled() && c.NewRoutesEnabled && count == 1 && available {
+			modes = append(modes, nativeMode{label: g.label, note: g.note, excel: i == excelModeIndex, word: i == wordModeIndex})
+			continue
 		}
 		status := "Aucune capacité recensée dans le catalogue."
 		if count > 0 {
 			status = fmt.Sprintf("%d capacité(s) recensée(s), nouveau moteur non relié.", count)
 		}
-		modes = append(modes, nativeMode{g.label + " (indisponible)", status + " " + g.note + " Aucun fichier lu ou déplacé dans ce choix. Réglages historiques désactivés.", false})
+		modes = append(modes, nativeMode{label: g.label + " (indisponible)", note: status + " " + g.note + " Aucun fichier lu ou déplacé dans ce choix. Réglages historiques désactivés."})
 	}
 	if legacy && run.BureauInstalled() {
-		modes[1] = nativeMode{run.BureauLabel, run.BureauFormats + ". Un PDF par Word. Seules les images sont regroupées. Excel, PowerPoint et anciens formats refusés.", run.BureauReady()}
+		modes[1] = nativeMode{label: run.BureauLabel, note: run.BureauFormats + ". Un PDF par Word. Seules les images sont regroupées. Excel, PowerPoint et anciens formats refusés.", legacy: run.BureauReady()}
 		if !run.BureauReady() {
 			modes[1].note = run.BureauUnavailable
 			modes[1].label += " (indisponible)"

@@ -2,6 +2,18 @@
 
 Ce journal décrit des états de développement et les preuves associées, pas des versions binaires ni une garantie de sécurité. Aucun tag de release ou paquet exécutable n'est annoncé ici.
 
+## 2 janvier 2027 — version 0.5.0 : PDF vers Word et Excel
+
+- **PDF → Word (modifiable)** dans la fenêtre et avec `--word`. Un document par PDF avec texte repris, en Times New Roman. Le bilan signale les omissions. Les scans ne sont pas lus. Objectif : même page, même ligne, même texte. Le 02/01/2027, 19 PDF fictifs produits avec Edge, LibreOffice et Microsoft Word ont été convertis en DOCX (57 pages). Microsoft Word pour Windows (version 16.0.14334) a ouvert ces documents sans réparation et les a réenregistrés en PDF. 1 908 lignes sur 1 909 ont gardé la même page, le même rang et le même texte. La dernière est un titre écrit avec une police Type3, remplacé par des □ et signalé dans le bilan. Ces résultats ne valent que pour ces exemples. Les PDF produits sur Mac n’ont pas été essayés. Voir les [limites](docs/UTILISATION.md#reprendre-le-texte-dans-word).
+- Un dépôt de PDF seuls propose Excel si une grille est reconnue dans les dix premières pages du premier PDF en deux secondes. Sinon, il propose Word.
+- **PDF → Excel (tableaux)** dans la fenêtre et avec `--excel`. Il demande du vrai texte et un quadrillage. Les originaux restent en place et les réglages du mode images sont conservés. Le bilan détaille les omissions par PDF et par page. Si l’en-tête du tableau n’est pas répété à chaque page, chaque page donne une feuille. Le 02/01/2027, les essais ont porté sur 18 PDF quadrillés fictifs produits avec LibreOffice, Microsoft Edge et ReportLab, plus six PDF quadrillés produits avec Microsoft Excel. Toutes les cases ont été comparées à la source, sans écart sur ces exemples. Les PDF produits sur Mac n’ont pas été essayés.
+
+- En cas d’arrêt, Word et Excel conservent le bilan partiel. Une publication incertaine signale les deux chemins à vérifier. Un PDF déposé inaccessible reste dans le bilan. La conversion attend que la détection libère le fichier.
+
+- **Outil de laboratoire `alchidocs-reconstruction`, non livré.** Un texte contenant plus de 200 000 sauts de ligne et tabulations cumulés, toutes pages réunies, est refusé avant la fabrication du document Word. Avant, un petit fichier fait presque seulement de retours à la ligne pouvait donner un document énorme. `alchidocs.exe` n’est pas concerné.
+
+**Mesures du jour sous Windows 11** : 1 493 réussites, 4 cas ignorés, 0 échec pour le programme de base, fenêtres, lecture et second disque NTFS réels compris ; 332 réussites, 0 échec pour `bureau/` ; `govulncheck` sans alerte. Empreinte SHA-256 d'`alchidocs.exe` 0.5.0 : `47f53cb933b28ea654fc56f943401cdc70bd37267ba55fdec98d0d89a03e2e7a`.
+
 ## 2 janvier 2027 — version 0.4.3 : serveur pour assistant enfermé dans ses dossiers sous Linux
 
 - **Sécurité, Linux.** Un autre programme capable d’écrire dans une racine du serveur pour assistant (`mcp --root`) pouvait y remplacer un dossier par un lien pendant une conversion, et faire lire ou écrire en dehors. Le serveur demande maintenant au noyau de l’enfermer dans ses racines dès son démarrage (Landlock) : le noyau refuse d’ouvrir, de créer, de déplacer ou d’effacer un fichier ailleurs. Il faut un noyau 5.19 ou plus récent ; sans cette protection, le serveur refuse de démarrer. Les versions jusqu’à la 0.4.2 sont concernées ; n’utilisez pas ce mode sous Linux avec elles.

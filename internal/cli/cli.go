@@ -37,7 +37,7 @@ var (
 	runWatch = watch.Run
 )
 
-const usage = `Alchidocs transforme des images en PDF, sans connexion à Internet.
+const usage = `Alchidocs transforme des images en PDF ou des PDF en Word ou Excel, hors connexion.
 
 Utilisation :
   alchidocs --in <dossier ou fichiers> --out <dossier> [options]
@@ -51,7 +51,7 @@ Utilisation :
 
 Options :
   --in <chemin>             dossier ou fichier à convertir (répétable)
-  --out <dossier>           dossier des PDF
+  --out <dossier>           dossier de sortie
   --done <dossier>          y ranger les originaux convertis
   --errors <dossier>        y ranger les fichiers non convertis
   --report <fichier.csv>    ajouter une ligne par fichier d'origine à ce suivi
@@ -67,7 +67,7 @@ Consultation sans ouvrir ni convertir de fichier :
   --diagnostic [--json]     vérifier la mémoire et essayer l’OCR sur une image fictive
   --capabilities            catalogue JSON, capacités et limites
   --plan <entree> <sortie> <pdf|visual|text|editable>
-                            plan sur formats déclarés ; 0 route historique, 1 bloquée, 2 inconnue
+                            plan sur formats déclarés ; 0 route disponible, 1 bloquée, 2 inconnue
 
 Avec --watch seulement :
   --every <secondes>        temps entre deux regards sur le dossier (30 par défaut)
@@ -76,6 +76,8 @@ Avec --watch seulement :
 `
 
 type options struct {
+	excel, word                               bool
+	pages                                     string
 	images, bureau                            bool
 	in                                        []string
 	out, done, errors, report, group, quality string
@@ -88,12 +90,45 @@ type options struct {
 // parse lit les arguments ; ceux sans tiret s'ajoutent aux entrées.
 func parse(args []string) (options, error) {
 	var o options
+	mode := ""
+	if !run.BureauInstalled() {
+		o.excel = slices.Contains(args, "--excel")
+		o.word = slices.Contains(args, "--word")
+		switch {
+		case o.excel && o.word:
+			return o, errors.New("Choisissez --word ou --excel, un seul à la fois.")
+		case o.excel:
+			mode = "--excel"
+		case o.word:
+			mode = "--word"
+		}
+	}
 	for i := 0; i < len(args); i++ {
 		if !strings.HasPrefix(args[i], "-") && !isOption(args[i]) {
 			o.in = append(o.in, args[i])
 			continue
 		}
 		name, value, joined := strings.Cut(args[i], "=")
+		if mode != "" {
+			switch name {
+			case mode:
+				if joined {
+					return o, fmt.Errorf("%s ne prend pas de valeur.", mode)
+				}
+				continue
+			case "--in", "--out", "--pages", "--json":
+			default:
+				return o, fmt.Errorf("L’option %s ne s’applique pas à %s.", name, mode)
+			}
+		} else if name == "--pages" {
+			if run.BureauInstalled() {
+				return o, errors.New("--pages exige --excel.")
+			}
+			return o, errors.New("--pages exige --excel ou --word.")
+		}
+		if name == "--pages" && o.pages != "" {
+			return o, errors.New("Indiquez --pages une seule fois.")
+		}
 
 		if run.BureauInstalled() && (name == "--images-only" || name == "--bureau") {
 			if joined {
@@ -118,7 +153,7 @@ func parse(args []string) (options, error) {
 		}
 
 		dest := map[string]*string{"--out": &o.out, "--done": &o.done, "--errors": &o.errors, "--report": &o.report, "--group": &o.group, "--quality": &o.quality,
-			"--every": &o.every, "--settle": &o.settle, "--log": &o.log}[name]
+			"--every": &o.every, "--settle": &o.settle, "--log": &o.log, "--pages": &o.pages}[name]
 		if dest == nil && name != "--in" {
 			return o, fmt.Errorf("Option inconnue : %s", name)
 		}
@@ -250,17 +285,22 @@ func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Dis
 		help := usage
 		if run.BureauInstalled() {
 			help = run.BureauLabel + "\n" + run.BureauFormats + ". Chaque document Word produit son propre PDF. Seules les images sont regroupées. Excel, PowerPoint et les anciens formats sont refusés.\n--bureau (par défaut, aussi en surveillance) ou --images-only pour laisser docx, docm, xlsx, xlsm, pptx, pptm, doc, xls et ppt sur place.\n" + usage[strings.Index(usage, "Utilisation"):]
-			help = strings.ReplaceAll(strings.Replace(help, "0 route historique", "0 route disponible", 1), "  alchidocs ", "  alchidocs-bureau ")
+			help = strings.ReplaceAll(help, "  alchidocs ", "  alchidocs-bureau ")
 			help = strings.Replace(help, "regrouper les fichiers", "regrouper uniquement les images", 1)
 			if run.BureauUnavailable != "" {
 				help += run.BureauUnavailable + "\n"
 			}
+		} else {
+			help += excelHelp + wordHelp
 		}
 		fmt.Fprint(stdout, help)
 		return 0
 	case o.version:
 		fmt.Fprintf(stdout, "alchidocs %s\n", Version)
 		return 0
+	}
+	if o.excel || o.word {
+		return pdfCommand(o, stdout, stderr)
 	}
 	opts, optsErr := settings(o)
 	opts.Log = o.log
@@ -311,25 +351,29 @@ func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Dis
 	}
 
 	if o.json {
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
-		err := enc.Encode(res)
-		if err == nil {
-			_, err = stdout.Write(escapeNonASCII(b.String()))
-		}
-		if err != nil {
-			return fail(stderr, fmt.Errorf("Le résultat n'a pas pu être écrit : %w", err))
-		}
-	} else {
-		out, err := filepath.Abs(opts.Out)
-		if err != nil {
-			out = opts.Out
-		}
-		fmt.Fprint(stdout, run.Bilan(res, out))
+		return printJSON(stdout, stderr, res, res.ExitCode())
 	}
+	out, err := filepath.Abs(opts.Out)
+	if err != nil {
+		out = opts.Out
+	}
+	fmt.Fprint(stdout, run.Bilan(res, out))
 	return res.ExitCode()
+}
+
+func printJSON(stdout, stderr io.Writer, res any, code int) int {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	err := enc.Encode(res)
+	if err == nil {
+		_, err = stdout.Write(escapeNonASCII(b.String()))
+	}
+	if err != nil {
+		return fail(stderr, fmt.Errorf("Le résultat n'a pas pu être écrit : %w", err))
+	}
+	return code
 }
 
 // checkWatch refuse les options qui ne vont pas avec --watch ou --stop, ou pas sans.

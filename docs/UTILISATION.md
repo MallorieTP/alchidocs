@@ -5,7 +5,37 @@ Ce dépôt public contient les sources d'un candidat expérimental. Aucune insta
 
 ## Déposer les fichiers
 
-Placez les images d’essai dans un dossier à part. **Au double-clic, Alchidocs ne convertit que les images. Les PDF reçus restent en place.** Les images converties sont déplacées dans `Traités` par défaut. Les commandes ci-dessous laissent aussi les images d’origine en place.
+Placez les images d’essai dans un dossier à part. Au double-clic, le mode images est sélectionné. Les PDF reçus restent en place. Les images converties sont déplacées dans `Traités` par défaut. Les commandes ci-dessous laissent aussi les images d’origine en place.
+
+Si vous déposez uniquement des PDF, le programme propose Excel quand il reconnaît un tableau quadrillé dans les dix premières pages du premier PDF en deux secondes. Sinon, il propose Word. Vous pouvez changer dans la fenêtre. Un PDF inaccessible reste dans le bilan, les autres sont traités. Si la détection n’a pas libéré le fichier, le programme attend au plus deux secondes supplémentaires au lancement de la conversion, puis s’arrête sans convertir.
+
+En cas d’arrêt, le bilan conserve les fichiers déjà créés, les omissions et les sorties à vérifier. Vérifiez les deux chemins indiqués en cas de publication incertaine avant de relancer.
+
+## Reprendre le texte dans Word
+
+Choisissez **PDF → Word (modifiable)** ou lancez cette commande pour un planning d’entretien.
+
+```text
+alchidocs --word --in entretien.pdf --out documents --json
+```
+
+Objectif : même page, même ligne, même texte. Le document utilise Times New Roman. Les signes absents de cette police (☐, →, emoji) prennent une police de symboles de Windows. Les liens internes et les signets ne sont pas repris. La présentation peut donc changer. Le bilan signale les omissions et les pages sans texte repris. Les scans ne sont pas lus. Sans texte repris, aucun document n’est créé. L’original reste en place.
+
+Le 02/01/2027, 19 PDF fictifs produits avec Edge, LibreOffice et Microsoft Word ont été convertis en DOCX (57 pages). Microsoft Word pour Windows (version 16.0.14334) a ouvert ces documents sans réparation et les a réenregistrés en PDF. 1 908 lignes sur 1 909 ont gardé la même page, le même rang et le même texte. La dernière est un titre écrit avec une police Type3, remplacé par des □ et signalé dans le bilan. Ces résultats ne valent que pour ces exemples. Les PDF produits sur Mac n’ont pas été essayés.
+
+## Reprendre un tableau dans Excel
+
+Choisissez **PDF → Excel (tableaux)** sous Windows. Indiquez un dossier de sortie distinct. Les autres réglages de conversion ne servent pas. Pour essayer les pages 2 à 4 et 7 d’un relevé fictif, utilisez la commande suivante.
+
+```text
+alchidocs --excel --in temperatures.pdf --out classeurs --pages 2-4,7 --json
+```
+
+Le PDF doit contenir du vrai texte et un quadrillage. Un scan ne convient pas. Indiquez le vrai dossier d’entrée, les jonctions sont refusées. La conversion Excel ne mémorise aucun réglage. Vérifiez les valeurs et leur colonne dans le PDF, même si le bilan ne signale aucun refus. Le bilan JSON donne les nombres de tableaux et de lignes par PDF. Les motifs de refus figurent dans `files[].issues`. La page 0 désigne le document entier.
+
+Si l’en-tête du tableau n’est pas répété à chaque page, chaque page donne une feuille.
+
+Le 02/01/2027, les essais ont porté sur 18 PDF quadrillés fictifs produits avec LibreOffice, Microsoft Edge et ReportLab, plus six PDF quadrillés produits avec Microsoft Excel. Toutes les cases ont été comparées à la source, sans écart sur ces exemples. Les PDF produits sur Mac n’ont pas été essayés. Les exemples couvrent le stock d’atelier, les relevés de température, le planning d’entretien et les effectifs de bibliothèque, avec aussi des cellules fusionnées et de petits caractères.
 
 ## Essayer un PDF, sans ranger les originaux
 
@@ -23,7 +53,7 @@ if ((Get-FileHash essai-entree/petit.jpg -Algorithm SHA256).Hash -ne $avant) { t
 Get-ChildItem essai-sortie -File
 ```
 
-Linux 64 bits, après compilation locale avec `CGO_ENABLED=0 go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.4.3" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
+Linux 64 bits, après compilation locale avec `CGO_ENABLED=0 go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.5.0" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
 
 ```sh
 set -e
@@ -63,14 +93,14 @@ En cas de panne pendant la lecture, l’image reste dans le PDF. Après trois é
 
 Pour photographier une page, cadrez-la de face, gardez la résolution d’origine et contrôlez la mise au point. Sur les [dix exemples simulés](../scripts/banc-ocr/), les trois champs sont retrouvés ensemble sur dix photos nettes, neuf photos inclinées de 5° et aucune photo très floue. La version réduite à deux mégapixels part d’une image nette et bien cadrée. Une petite photo reçue après plusieurs compressions peut donner un résultat différent.
 
-## Que faire si un lot s'interrompt ?
+## Que faire si un lot d’images s’interrompt ?
 
 Le bilan `--json` contient `made` (PDF déclarés créés et leurs sources), `skipped` (fichiers laissés de côté) et `warnings` (avertissements). Un PDF peut avoir été créé alors que le rangement de son original a échoué. Un code de sortie du programme égal à 0 indique un lot sans avertissement ou fichier laissé de côté ; 1 indique au moins un problème. Un autre code non nul indique un échec ou une erreur d'usage selon le mode. Ce n'est pas une garantie de sécurité ni de fidélité.
 
 En particulier, après un déplacement incomplet ou dont le résultat ne peut être confirmé :
 
 - Le programme conserve les noms résiduels signalés dans l'avertissement au lieu de recommencer le déplacement ou de supprimer automatiquement une copie potentiellement utile. Les PDF précédemment créés restent à examiner.
-- Le lot en cours s’arrête. Si la surveillance était active, elle s’arrête avec un résultat non nul. Un redémarrage immédiat est possible. Si une reprise reste en attente, la surveillance attend le retour du dossier `Erreurs`. Si la note annoncée manque ou si un nom marqué est présent en entrée, elle demande une vérification manuelle sans déplacer les pages du groupe. Si le journal signale une note abîmée, suivez les [consignes de reprise](GUIDE-COMPLET.md#un-document-qui-fait-tomber-le-programme).
+- Le lot en cours s’arrête. Si la surveillance était active, elle s’arrête avec un résultat non nul. Un redémarrage immédiat est possible. Si une reprise reste en attente, la surveillance attend le retour du dossier `Erreurs`. Si la note annoncée manque ou si un nom marqué est présent en entrée, elle demande une vérification manuelle sans déplacer les pages du groupe. Si le journal signale une note abîmée, suivez les consignes de reprise.
 - Lisez les noms indiqués dans le bilan ou le journal. Ne supprimez, ne renommez et ne déplacez automatiquement aucun des fichiers signalés. Gardez les copies et vérifiez lesquelles existent, leur taille, leur contenu, leur empreinte SHA-256 si elles sont lisibles, et les droits des dossiers. Vérifiez le PDF indépendamment. Si le résultat demeure incertain, laissez les fichiers en place et demandez une assistance.
 - Une fois la situation comprise, réalisez une nouvelle recette dans des dossiers fictifs séparés, sans réintroduire un document déjà traité par erreur. Ne relancez ni un lot entier ni une surveillance à l'aveugle.
 

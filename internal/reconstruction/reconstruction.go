@@ -26,6 +26,7 @@ const (
 	maxInput    = 128 << 20
 	maxManifest = 4 << 20
 	maxText     = 2 << 20
+	maxBreaks   = 200_000 // sauts de ligne et tabulations, toutes pages réunies
 	maxImage    = 20 << 20
 	maxPixels   = 25_000_000
 	maxCells    = 10000
@@ -233,7 +234,7 @@ func docx(r *os.Root, m Manifest) ([]byte, error) {
 	} else {
 		body.WriteString(paragraph("Texte extrait : ordre de lecture, tableaux et mise en forme d'origine non garantis. Relire le PDF original.", false))
 	}
-	total := 0
+	total, breaks := 0, 0
 	for i, x := range m.Pages {
 		b, e := readVerified(r, x.File, x.SHA256, maxText)
 		if e != nil {
@@ -248,6 +249,11 @@ func docx(r *os.Root, m Manifest) ([]byte, error) {
 			return nil, fail("texte UTF-8 ou caractères XML invalides")
 		}
 		s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+		// Chacune devient une balise : sans limite, un petit texte donne un document énorme.
+		breaks += strings.Count(s, "\n") + strings.Count(s, "\t")
+		if breaks > maxBreaks {
+			return nil, fail("trop de sauts de ligne ou de tabulations")
+		}
 		if i > 0 {
 			body.WriteString(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`)
 		}

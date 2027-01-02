@@ -222,6 +222,12 @@ func TestFenetreLancement(t *testing.T) {
 				t.Fatal("conversion nouvelle acceptée")
 			}
 			formProc(f.hwnd, wmCommand, uintptr(idMode|cbnSelChange<<16), uintptr(f.modeControl))
+			if i == excelModeIndex || i == wordModeIndex {
+				if f.form.Excel != (i == excelModeIndex) || f.form.Word != (i == wordModeIndex) || !enabled(f.convert) || !enabled(f.rows[0].change) || !enabled(f.rows[1].change) || enabled(f.rows[2].field) || enabled(f.rows[3].change) || enabled(f.group) || enabled(f.ocr) {
+					t.Fatal("contrôles Excel ou Word")
+				}
+				continue
+			}
 			if f.allowed || enabled(f.convert) || enabled(f.rows[0].change) || enabled(f.group) || enabled(f.ocr) || !strings.Contains(windowText(f.modeNote), "Aucun fichier lu") {
 				t.Fatalf("mode %d: refus incomplet", i)
 			}
@@ -337,7 +343,7 @@ func TestNativeInertModeDoesNotInspectOrCommit(t *testing.T) {
 	called := 0
 	f := &formWindow{form: cli.Form{In: `C:\Source`, Out: `C:\PDF`}, check: func(cli.Form) (string, bool) { called++; return "prêt", true }, modes: nativeModes(conversion.Snapshot()), modeIndex: 1, allowed: true}
 	f.rows[0].dir = &f.form.In
-	for _, i := range []int{1, 2, 3, 4, 5, 6, -1, 999} {
+	for _, i := range []int{1, 2, 3, 4, 7, -1, 999} {
 		f.modeIndex = i
 		line, ok := f.evaluateForm()
 		if ok || !strings.Contains(line, "indisponible") {
@@ -353,6 +359,115 @@ func TestNativeInertModeDoesNotInspectOrCommit(t *testing.T) {
 	f.modeIndex = legacyModeIndex
 	if line, ok := f.evaluateForm(); !ok || line != "prêt" || called != 1 {
 		t.Fatal("flux historique indisponible", line, ok, called)
+	}
+}
+
+func TestExcelControlesNatifs(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	initial := cli.Form{Excel: true, Dropped: true, In: "2 fichiers déposés", Report: "suivi.csv"}
+	f, err := createForm(initial, func(c cli.Form) (string, bool) { return "2 PDF à lire.", c.Excel })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.destroy()
+	if f.readMode() != excelModeIndex || !enabled(f.convert) || !enabled(f.rows[1].change) || windowText(f.rows[1].name) != "Classeurs créés :" || windowText(f.line) != "2 PDF à lire." {
+		t.Fatal("sélection automatique")
+	}
+	for _, h := range []windows.HWND{f.rows[0].change, f.rows[2].field, f.rows[2].change, f.rows[3].field, f.rows[3].change, f.group, f.ocr, f.report} {
+		if enabled(h) {
+			t.Fatal("contrôle actif", windowText(h))
+		}
+	}
+	// La sélection vient de changer, la notification n’est pas encore arrivée.
+	procSendMessage.Call(uintptr(f.modeControl), cbSetCurSel, legacyModeIndex, 0)
+	f.command(idConvert)
+	if f.ended {
+		t.Fatal("ancienne autorisation réutilisée")
+	}
+	f.update(false)
+	if f.form.Excel || enabled(f.convert) || !enabled(f.group) || windowText(f.rows[1].name) != "PDF créés :" {
+		t.Fatal("retour au mode images")
+	}
+}
+
+func TestWordControlesNatifs(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	initial := cli.Form{Word: true, Dropped: true, In: "1 fichier déposé", Report: "suivi.csv"}
+	f, err := createForm(initial, func(c cli.Form) (string, bool) { return "1 PDF à lire.", c.Word != c.Excel })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.destroy()
+	if f.readMode() != wordModeIndex || !enabled(f.convert) || !enabled(f.rows[1].change) || windowText(f.rows[1].name) != "Documents Word créés :" {
+		t.Fatal("sélection Word")
+	}
+	for _, h := range []windows.HWND{f.rows[0].change, f.rows[2].field, f.rows[3].change, f.group, f.ocr, f.report} {
+		if enabled(h) {
+			t.Fatal("contrôle actif", windowText(h))
+		}
+	}
+	procSendMessage.Call(uintptr(f.modeControl), cbSetCurSel, excelModeIndex, 0)
+	f.command(idConvert)
+	if f.ended {
+		t.Fatal("ancienne sélection acceptée")
+	}
+	f.update(false)
+	if !f.form.Excel || f.form.Word || !enabled(f.convert) {
+		t.Fatal("passage à Excel")
+	}
+	procSendMessage.Call(uintptr(f.modeControl), cbSetCurSel, wordModeIndex, 0)
+	f.update(false)
+	if f.form.Excel || !f.form.Word || !enabled(f.convert) {
+		t.Fatal("retour à Word")
+	}
+}
+
+func TestChoixExcel(t *testing.T) {
+	f := &formWindow{modes: nativeModes(conversion.Snapshot()), modeIndex: excelModeIndex, check: func(form cli.Form) (string, bool) { return "", form.Excel && !form.Bureau }}
+	if _, ok := f.evaluateForm(); !ok || f.legacySelected() {
+		t.Fatal("choix Excel")
+	}
+	for i := range f.rows {
+		if f.canChange(&f.rows[i]) != (i < 2) {
+			t.Fatal(i)
+		}
+	}
+	f.form.Dropped = true
+	if f.canChange(&f.rows[0]) || !f.canChange(&f.rows[1]) {
+		t.Fatal("dépôt")
+	}
+	f.modeIndex = legacyModeIndex
+	if _, ok := f.evaluateForm(); ok || f.form.Excel {
+		t.Fatal("Excel encore actif")
+	}
+}
+
+func TestExcelApresConvertir(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	old := choose
+	defer func() { choose = old }()
+	choose = func(windows.HWND, string, string) (string, error) { return "autre", nil }
+	calls := 0
+	f, err := createForm(cli.Form{Excel: true, In: "stock", Out: "classeurs"}, func(cli.Form) (string, bool) {
+		calls++
+		return "prêt", true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.end(true)
+	want, checks := f.form, calls
+	procSendMessage.Call(uintptr(f.modeControl), cbSetCurSel, legacyModeIndex, 0)
+	formProc(f.hwnd, wmCommand, idMode|cbnSelChange<<16, uintptr(f.modeControl))
+	formProc(f.hwnd, wmCommand, idChange+1, 0)
+	procSendMessage.Call(uintptr(f.ocr), bmSetCheck, bstChecked, 0)
+	formProc(f.hwnd, wmCommand, idConvert, 0)
+	got, ok := f.run()
+	if !ok || got != want || calls != checks {
+		t.Fatal("choix modifié après validation", got, calls)
 	}
 }
 

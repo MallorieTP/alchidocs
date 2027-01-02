@@ -1,6 +1,6 @@
 # Carte développeur
 
-Cette carte décrit le code source public de référence `4afd40b3ffff0242adacb9023ae64819f130db62`. Elle ne qualifie pas un déploiement. Lire le [README](../README.md), puis le [parcours utilisateur fictif](UTILISATION.md) et les [preuves de recette](RECETTE.md). Travailler dans une copie neuve, avec aucun fichier réel.
+Cette carte décrit le code en développement. Elle ne qualifie pas un déploiement. Lire le [README](../README.md), puis le [parcours utilisateur fictif](UTILISATION.md) et les [preuves de recette](RECETTE.md). Travailler dans une copie neuve, avec aucun fichier réel.
 
 ## Trois points d'entrée
 
@@ -11,6 +11,15 @@ Cette carte décrit le code source public de référence `4afd40b3ffff0242adacb9
 | [cmd/alchidocs-reconstruction](../cmd/alchidocs-reconstruction/main.go) | Laboratoire séparé, consommant des manifestes normalisés et des fichiers fictifs associés au PDF source, non un convertisseur de PDF arbitraire. Pas d'appel automatique depuis le flux normal. |
 
 ## Du fichier au résultat
+
+Pour un dépôt de PDF seuls, [PreferExcel](../internal/run/word.go) cherche une grille avec `lecture.Read` et `tableau.Grids` dans les dix premières pages du premier PDF. Il utilise le même plafond mémoire que la conversion. Après deux secondes ou en cas de doute, le choix revient à Word.
+
+Les commandes `--word` et `--excel` et la fenêtre partagent la [gestion du lot](../internal/run/tableaux.go). Avant chaque renommage sans remplacement, le programme relit l’original octet par octet et vérifie l’arrêt demandé.
+
+- [Word](../internal/cli/word_integration_test.go) appelle `word.Convert`. Chaque section de `word/document.xml` correspond à une page sélectionnée. Le programme vérifie son texte, signale les pages vides et refuse un document sans texte.
+- [Excel](../internal/cli/excel_integration_test.go) appelle `tableau.Extract` puis `tableau.XLSX` si un tableau est repris.
+
+Le parcours historique des images suit ces étapes.
 
 ```text
 Options CLI ou réglages d'interface
@@ -29,7 +38,8 @@ Options CLI ou réglages d'interface
 | [plainfile](../internal/plainfile), [linktest](../internal/linktest) | Primitives de lecture bornée et fichier ordinaire ; tests de liens pour les essais uniquement. Ne pas confondre ces primitives avec une isolation du système entier. |
 | [watch](../internal/watch), [mcpsrv](../internal/mcpsrv) | Surveillance, journal et marqueurs ; interface MCP restreinte à des racines déclarées, que le noyau fait respecter sous Linux. Non utilisés pour la première recette ; ne pas expérimenter sur des dossiers de travail. |
 | [conversion](../internal/conversion), [office](../internal/office) | Catalogue consultatif `alchidocs.capabilities/1`, plan de conversion et prélecture Office, moteurs externes bloqués ; une route décrite ou une prévalidation n'autorise pas son exécution. |
-| [reconstruction](../internal/reconstruction) | Construction limitée de DOCX/PPTX/XLSX/CSV depuis entrées normalisées et contrôlées ; direction directe PDF → bureautique indisponible. |
+| [tableau](../internal/tableau) | Interface de lecture des tableaux quadrillés en vrai texte et de création XLSX. Hors surveillance, MCP et programme Bureautique. |
+| [reconstruction](../internal/reconstruction) | Laboratoire séparé de construction DOCX/PPTX/XLSX/CSV depuis des entrées normalisées et contrôlées. |
 
 ## Configuration, données et contrats
 

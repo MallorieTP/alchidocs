@@ -281,6 +281,51 @@ func TestRefusTexteInvalide(t *testing.T) {
 		t.Fatal("texte invalide accepté")
 	}
 }
+
+// Chaque retour à la ligne ou tabulation devient une balise : un petit texte qui n'en contient
+// que des milliers donnerait un document énorme. Le compte vaut pour toutes les pages réunies.
+func TestLimiteLignesEtTabulations(t *testing.T) {
+	const limit = 200_000
+	half := strings.Repeat("\n", limit/2)
+	for _, c := range []struct {
+		name  string
+		pages []string
+		ok    bool
+	}{
+		{"à la limite", []string{half + strings.Repeat("\t", limit/2)}, true},
+		{"fins de ligne Windows à la limite", []string{strings.Repeat("\r\n", limit)}, true},
+		{"lignes", []string{strings.Repeat("\n", limit+1)}, false},
+		{"retours chariot", []string{strings.Repeat("\r", limit+1)}, false},
+		{"tabulations", []string{strings.Repeat("\t", limit+1)}, false},
+		{"réparties sur deux pages", []string{half, half + "\t"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, sha := mkSource(t)
+			m := Manifest{Format: "ocr", SourceSHA256: sha}
+			for i, text := range c.pages {
+				name := "page-" + string(rune('1'+i)) + ".txt"
+				put(t, d, name, []byte(text))
+				m.Pages = append(m.Pages, Page{Number: i + 1, File: name, SHA256: digest([]byte(text))})
+			}
+			jsonPut(t, d, "manifest.json", m)
+			o := out(t)
+			e := Run(d, "source.pdf", "manifest.json", "docx", o)
+			if c.ok {
+				if e != nil {
+					t.Fatal(e)
+				}
+				return
+			}
+			if e == nil || !strings.Contains(e.Error(), "trop de sauts de ligne") {
+				t.Fatalf("refus attendu, reçu : %v", e)
+			}
+			if _, e := os.Stat(o); !os.IsNotExist(e) {
+				t.Fatal("sortie créée malgré le refus")
+			}
+		})
+	}
+}
+
 func TestRefusOrdrePages(t *testing.T) {
 	d, sha := mkSource(t)
 	m := makeText(t, d, sha, []byte("abc"))

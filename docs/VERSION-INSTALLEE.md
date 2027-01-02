@@ -3,7 +3,7 @@
 Depuis la racine des sources, renseignez `$empreinte` avec les 40 chiffres hexadécimaux du certificat de signature de code de votre organisation. Pour signer depuis le magasin Personnel du compte courant, lancez cette commande.
 
 ```powershell
-.\emballage\emballer.ps1 -Executable .\dist\alchidocs.exe -Version 1.0.4.3 -Empreinte $empreinte
+.\emballage\emballer.ps1 -Executable .\dist\alchidocs.exe -Version 1.0.5.0 -Empreinte $empreinte
 ```
 
 Le script `build.ps1` produit le fichier simple x64 dans `dist\alchidocs.exe`. Conservez ses licences. Le script d’emballage vérifie dans la copie la ligne de compilation Go qui désigne `alchidocs/cmd/alchidocs`. Cela évite de choisir par erreur un autre programme, même renommé. Ce contrôle ne remplace pas la comparaison du SHA-256 du fichier avec l’empreinte publiée obtenue par un canal indépendant. **Emballer l’ancien exécutable 0.4.1 ne lui ajoute pas les dossiers personnels.** Le projet ne signe rien.
@@ -14,7 +14,7 @@ Prévoyez PowerShell 5.1 ou 7, un dossier privé sur NTFS et le SDK Windows x64 
 - Pour signer avec un autre outil, remplacez `-Empreinte $empreinte` par `-Editeur "CN=Atelier"` en indiquant le **sujet exact** de votre certificat. Faites ensuite signer le paquet par cet outil.
 - L’horodatage est désactivé. Ajoutez `-Horodatage $adresse` pour que SignTool contacte votre serveur RFC 3161.
 
-Le script produit `Alchidocs-1.0.4.3-x64.msix` sans écraser un fichier existant. Pour les mises à jour, augmentez la version du paquet et gardez le même éditeur.
+Le script produit `Alchidocs-1.0.5.0-x64.msix` sans écraser un fichier existant. Pour les mises à jour, augmentez la version du paquet et gardez le même éditeur.
 
 ## Vérifier avant le déploiement
 

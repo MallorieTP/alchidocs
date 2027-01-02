@@ -9,7 +9,11 @@ func PreviewCapabilities() []plan.Capability {
 	out := []plan.Capability{}
 	for _, c := range Snapshot().Routes {
 		reason := c.Limits
-		if c.Operational {
+		if c.Operational && c.Output == "docx" {
+			reason = "Disponible avec --word, hors de ce plan. " + reason
+		} else if c.Operational && c.Output == "xlsx" {
+			reason = "Disponible avec --excel, hors de ce plan. " + reason
+		} else if c.Operational {
 			reason = "Disponible par le flux images→PDF historique distinct, pas par ce plan conservant les originaux. " + reason
 		}
 		p := plan.Capability{Input: c.Input, Output: c.Output, Mode: plan.Mode(c.Mode), State: plan.Unavailable, Engine: c.Engine, Version: c.Version, Evidence: c.Evidence, Reason: reason}

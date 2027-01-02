@@ -4,7 +4,7 @@
 # pouvoir l'essayer ici. Résultat dans dist\.
 
 $ErrorActionPreference = 'Stop'
-$version = '0.4.3'
+$version = '0.5.0'
 # Sans assembleur : ce qui est essayé est ce qui est livré.
 $etiquettes = 'noasm purego'
 

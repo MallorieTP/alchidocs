@@ -45,8 +45,16 @@ func ShortPath(path string, fits func(string) bool) string {
 // écrit d'une façon qui ne permet pas de le savoir.
 func RemoteWarnings(f Form) []string {
 	var list []string
+	out := "« PDF »"
+	if f.Excel || f.Word {
+		out = "« Classeurs »"
+		if f.Word {
+			out = "« Documents Word »"
+		}
+		f.Done, f.Errors, f.Report = "", "", ""
+	}
 	for _, d := range []struct{ name, path string }{
-		{"« Fichiers à convertir »", f.In}, {"« PDF »", f.Out}, {"« Traités »", f.Done}, {"« Erreurs »", f.Errors}, {"le suivi", f.Report},
+		{"« Fichiers à convertir »", f.In}, {out, f.Out}, {"« Traités »", f.Done}, {"« Erreurs »", f.Errors}, {"le suivi", f.Report},
 	} {
 		switch share, sure := remoteShare(d.path); {
 		case sure:

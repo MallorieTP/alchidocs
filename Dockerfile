@@ -7,7 +7,7 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY cmd ./cmd
 COPY internal ./internal
-RUN --network=none go build -buildvcs=false -trimpath -tags 'noasm purego' -ldflags '-s -w -buildid= -X alchidocs/internal/cli.Version=0.4.3' -o /build/alchidocs ./cmd/alchidocs && \
+RUN --network=none go build -buildvcs=false -trimpath -tags 'noasm purego' -ldflags '-s -w -buildid= -X alchidocs/internal/cli.Version=0.5.0' -o /build/alchidocs ./cmd/alchidocs && \
     go build -buildvcs=false -trimpath -tags 'noasm purego' -ldflags '-s -w -buildid=' -o /build/alchidocs-batch ./cmd/alchidocs-batch && \
     go vet -tags 'noasm purego' ./cmd/alchidocs-batch
 FROM scratch AS core-batch

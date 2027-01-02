@@ -15,10 +15,20 @@ import (
 
 const Schema = "alchidocs.capabilities/1"
 
+// L’aide et le catalogue décrivent les mêmes essais.
+const (
+	WordObjective = "Objectif : même page, même ligne, même texte."
+	WordFormat    = "Le document utilise Times New Roman. Les signes absents de cette police (☐, →, emoji) prennent une police de symboles de Windows. Les liens internes et les signets ne sont pas repris."
+	WordEvidence  = "Le 02/01/2027, 19 PDF fictifs produits avec Edge, LibreOffice et Microsoft Word ont été convertis en DOCX (57 pages). Microsoft Word pour Windows (version 16.0.14334) a ouvert ces documents sans réparation et les a réenregistrés en PDF. 1 908 lignes sur 1 909 ont gardé la même page, le même rang et le même texte. La dernière est un titre écrit avec une police Type3, remplacé par des □ et signalé dans le bilan. Ces résultats ne valent que pour ces exemples. Les PDF produits sur Mac n’ont pas été essayés."
+	ExcelEvidence = "Le 02/01/2027, les essais ont porté sur 18 PDF quadrillés fictifs produits avec LibreOffice, Microsoft Edge et ReportLab, plus six PDF quadrillés produits avec Microsoft Excel. Toutes les cases ont été comparées à la source, sans écart sur ces exemples. Les PDF produits sur Mac n’ont pas été essayés."
+	ExcelSheets   = "Si l’en-tête du tableau n’est pas répété à chaque page, chaque page donne une feuille."
+)
+
 type State string
 
 const (
 	Legacy    State = "legacy_available"
+	Available State = "available"
 	Preflight State = "preflight_only"
 	Lab       State = "laboratory_only"
 	Blocked   State = "unavailable"
@@ -49,8 +59,6 @@ type Catalogue struct {
 
 // Snapshot derives availability from code qualified in this candidate, never
 // from environment, a file-extension alone, or a request-provided assertion.
-// New engines cannot be executed automatically until OS isolation and safe
-// file handle/ACL/limit policy have actually been qualified.
 func Snapshot() Catalogue {
 	routes := []Capability{}
 	for _, in := range []string{"jpeg", "png", "heic", "tiff", "bmp", "gif", "webp"} {
@@ -95,12 +103,26 @@ func Snapshot() Catalogue {
 	routes = append(routes, Capability{Input: "pdf", Output: "txt", Mode: "text", State: Blocked,
 		Engine: "Poppler + Tesseract via worker Docker epingle", Version: "non distribue", Evidence: "Moteur externe non fourni", Limits: "OCR approximatif; texte par page/agrege, pas de structure ni chiffres certifies. Hote Docker non isole, volume sans quota dur.", EntryPoint: ""})
 	routes = append(routes, Capability{Input: "pdf", Output: "pptx", Mode: "visual", State: Blocked, Engine: "Reconstruction de pages raster", Version: "public-source-preview", EntryPoint: "alchidocs-reconstruction (laboratoire distinct)", Evidence: "Reconstruction sur manifestes raster de PDF fictifs", Limits: "Une image par page, visuel non editable; provenance et integrite a verifier. Pas de conversion directe de PDF non fiable."})
-	routes = append(routes, Capability{Input: "pdf", Output: "docx", Mode: "editable", State: Blocked, Engine: "Reconstruction de texte OCR", Version: "public-source-preview", EntryPoint: "alchidocs-reconstruction (laboratoire distinct)", Evidence: "DOCX sur manifeste OCR de PDF fictif", Limits: "Texte editable reconstruit, pas de restitution exacte de mise en page, styles, signatures ou tableaux. Relecture humaine indispensable. Pas de conversion directe de PDF non fiable."})
+	if !run.BureauInstalled() {
+		routes = append(routes, Capability{Input: "pdf", Output: "docx", Mode: "editable", State: Available, Operational: true,
+			Engine: "word", Version: "public-source-preview", EntryPoint: "alchidocs --word --in <PDF ou dossier> --out <dossier>",
+			Evidence: WordEvidence,
+			Limits:   WordObjective + " " + WordFormat + " Pas de copie graphique exacte ni d’OCR. Scans non lus, aucun document sans texte. Consulter les omissions du bilan. PDF non chiffré, 128 Mio et 200 pages au plus, refus possible selon la complexité."})
+	} else {
+		routes = append(routes, Capability{Input: "pdf", Output: "docx", Mode: "editable", State: Blocked, Engine: "Reconstruction de texte OCR", Version: "public-source-preview", EntryPoint: "alchidocs-reconstruction (laboratoire distinct)", Evidence: "DOCX sur manifeste OCR de PDF fictif", Limits: "Texte editable reconstruit, pas de restitution exacte de mise en page, styles, signatures ou tableaux. Relecture humaine indispensable. Pas de conversion directe de PDF non fiable."})
+	}
 	for _, out := range []string{"xlsx", "csv"} {
+		if out == "xlsx" && !run.BureauInstalled() {
+			routes = append(routes, Capability{Input: "pdf", Output: out, Mode: "editable", State: Available, Operational: true,
+				Engine: "tableau", Version: "public-source-preview", EntryPoint: "alchidocs --excel --in <PDF ou dossier> --out <dossier>",
+				Evidence: ExcelEvidence,
+				Limits:   "Vrai texte et quadrillage nécessaires. Pas de scans ni d’OCR. " + ExcelSheets + " Les tableaux peuvent être partiels ou refusés. Vérifier les chiffres et les colonnes avant usage."})
+			continue
+		}
 		routes = append(routes, Capability{Input: "pdf", Output: out, Mode: "editable", State: Blocked, Engine: "Reconstruction de tableaux attestes", Version: "public-source-preview", EntryPoint: "alchidocs-reconstruction (laboratoire distinct)", Evidence: "Tableaux fictifs attestes, fichiers ouverts et controles", Limits: "Uniquement tables et cellules provenant d'une verification humaine de la version exacte, aucune inference OCR de chiffre, formule ou table. Une attestation fournie par le client ne suffit pas."})
 	}
 	routes = append(routes, Capability{Input: "pdf", Output: "tables-candidates", Mode: "text", State: Blocked, Engine: "Extraction native de candidats, worker Docker", Version: "non distribue", Evidence: "Moteur non fourni; candidats non verifies seulement", Limits: "Couche texte native, aucune OCR de tableau, aucune validation de cellule, aucun export XLSX/CSV. Revue humaine obligatoire.", EntryPoint: ""})
-	c := Catalogue{Schema: Schema, Routes: routes, MaxBatchEntries: 1000, NewRoutesEnabled: false, LaboratoryWorker: "non distribue", LaboratoryEvidence: "Aucun moteur externe fourni dans ce snapshot. Routes nouvelles non activables.", Note: "Catalogue de consultation; ne lit ni ne convertit de fichier. Les routes laboratoire ne sont pas disponibles dans le flux normal, UI, MCP ou surveillance. Les anciennes commandes restent distinctes."}
+	c := Catalogue{Schema: Schema, Routes: routes, MaxBatchEntries: 1000, NewRoutesEnabled: true, LaboratoryWorker: "non distribue", LaboratoryEvidence: "Aucun moteur externe fourni dans ce snapshot.", Note: "Catalogue de consultation. PDF vers Word ou Excel en conversion ponctuelle uniquement, hors MCP et surveillance. Les routes de laboratoire restent indisponibles."}
 	if run.BureauInstalled() {
 		c.NewRoutesEnabled = run.BureauReady()
 		c.LaboratoryEvidence = "Moteurs externes indisponibles."

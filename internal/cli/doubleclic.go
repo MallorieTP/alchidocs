@@ -14,6 +14,7 @@ import (
 
 // Form est ce que montre la fenêtre de lancement.
 type Form struct {
+	Excel, Word       bool
 	Bureau            bool
 	OCR               bool
 	In                string // dossier à convertir ; si Dropped, ce qui a été déposé
@@ -83,14 +84,24 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 		show(Error, err.Error())
 		return 2
 	}
+	pdf := pdfDrop(paths)
+	var excel bool
+	var detection <-chan struct{}
+	if pdf {
+		excel, detection = run.PreferExcel(paths[0])
+	}
+	if d == nil && pdf {
+		return convertDrop(run.PDFOptions{In: paths, Out: cfg.Out, Word: !excel, Dropped: true, Detection: detection}, stdout, nil)
+	}
 	withoutOCR := cfg.OCR && system != "windows"
 	if withoutOCR {
 		cfg.OCR = false
 	}
-	opts := runOptions(cfg, paths)
+	var opts run.Options
 	unsaved := false
 	ocrChanged := false
 	if d == nil {
+		opts = runOptions(cfg, paths)
 		convertibles, autres, err := run.Preview(opts)
 		switch {
 		case err != nil:
@@ -104,18 +115,22 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 	} else {
 		apply := func(f Form) config.Config {
 			c := cfg
+			c.Out = f.Out
 			c.OCR = f.OCR
-			c.Out, c.Done, c.Errors = f.Out, f.Done, f.Errors
+			c.Done, c.Errors = f.Done, f.Errors
 			if !f.Dropped {
 				c.In = f.In
 			}
 			return c
 		}
-		initial := Form{In: cfg.In, Out: cfg.Out, Done: cfg.Done, Errors: cfg.Errors, Report: cfg.Report, Group: true, OCR: cfg.OCR}
+		initial := Form{Excel: excel, Word: pdf && !excel, In: cfg.In, Out: cfg.Out, Done: cfg.Done, Errors: cfg.Errors, Report: cfg.Report, Group: true, OCR: cfg.OCR}
 		if len(paths) > 0 {
 			initial.In, initial.Dropped = dropped(paths), true
 		}
 		chosen, proceed, err := d.ShowForm(initial, func(f Form) (string, bool) {
+			if f.Excel || f.Word {
+				return previewPDF(pdfOptions(f, paths, pdf))
+			}
 			candidate := runOptions(apply(f), paths)
 			chooseBureau(&candidate, f.Bureau)
 			return preview(candidate)
@@ -126,6 +141,11 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 			return 2
 		case !proceed:
 			return 0
+		}
+		if chosen.Excel || chosen.Word {
+			o := pdfOptions(chosen, paths, pdf)
+			o.Detection = detection
+			return convertDrop(o, stdout, d)
 		}
 		ocrChanged = chosen.OCR != cfg.OCR
 		cfg = apply(chosen)

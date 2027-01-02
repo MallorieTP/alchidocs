@@ -116,12 +116,7 @@ func moveExact(src, dst string, before fs.FileInfo, after *fs.FileInfo) error {
 	if changed(src, before) {
 		return errChanged
 	}
-	err := rename(src, dst)
-	// Un partage peut avoir effectué le renommage avant de signaler une erreur.
-	// Même un autre nom ou une copie ne sont sûrs que si l'original est resté.
-	if err != nil && changed(src, before) {
-		return &moveResidual{src: src, dst: dst}
-	}
+	err := renameChecked(src, dst, before)
 	if err == nil && after != nil {
 		*after = before
 	}
@@ -133,6 +128,16 @@ func moveExact(src, dst string, before fs.FileInfo, after *fs.FileInfo) error {
 	}
 	// Autre disque (ou renommage refusé) : copier, vérifier, puis retirer.
 	return copyPage(src, dst, before, after)
+}
+
+// Un partage peut avoir effectué le renommage avant de signaler une erreur.
+// Ne réessayer ou nettoyer que si le fichier de départ est resté en place.
+func renameChecked(src, dst string, before fs.FileInfo) error {
+	err := rename(src, dst)
+	if err != nil && changed(src, before) {
+		return &moveResidual{src: src, dst: dst}
+	}
+	return err
 }
 
 // maxName est la longueur du plus long nom de fichier, telle que nameSize la compte.

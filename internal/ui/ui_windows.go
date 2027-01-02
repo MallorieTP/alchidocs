@@ -12,12 +12,13 @@ const title = "Alchidocs"
 
 // Windows montre le mode double-clic dans des fenêtres ordinaires.
 type Windows struct {
-	progress *progressWindow
-	opened   bool // déjà essayé : une fenêtre refusée n'est pas redemandée
+	progress  *progressWindow
+	opened    bool // déjà essayé : une fenêtre refusée n'est pas redemandée
+	pdfExport bool
 }
 
 // Show affiche un message avec le bouton OK.
-func (*Windows) Show(message string, kind cli.Kind) {
+func (w *Windows) Show(message string, kind cli.Kind) {
 	prepareDisplay()
 	icon := uint32(windows.MB_ICONINFORMATION)
 	switch kind {
@@ -26,17 +27,27 @@ func (*Windows) Show(message string, kind cli.Kind) {
 	case cli.Error:
 		icon = windows.MB_ICONERROR
 	}
-	text, err := boxText(message)
-	if err != nil {
-		return
-	}
 	caption, err := windows.UTF16PtrFromString(title)
 	if err != nil {
 		return
 	}
-	// Devant les autres fenêtres : sans fenêtre à elle, elle pourrait s'ouvrir
-	// derrière.
-	_, _ = windows.MessageBox(0, text, caption, windows.MB_OK|icon|windows.MB_SETFOREGROUND|windows.MB_TOPMOST)
+	// Garder les refus lisibles même si le bilan dépasse la hauteur de l’écran.
+	flags := icon | windows.MB_SETFOREGROUND | windows.MB_TOPMOST
+	lines := strings.Split(message, "\n")
+	const idOK = 1
+	for w.pdfExport && len(lines) > 22 {
+		text, err := boxText(strings.Join(lines[:20], "\n") + "\n\nOK pour lire la suite du bilan. Annuler pour fermer.")
+		if err != nil {
+			return
+		}
+		if choice, _ := windows.MessageBox(0, text, caption, windows.MB_OKCANCEL|flags); choice != idOK {
+			return
+		}
+		lines = lines[20:]
+	}
+	if text, err := boxText(strings.Join(lines, "\n")); err == nil {
+		_, _ = windows.MessageBox(0, text, caption, windows.MB_OK|flags)
+	}
 }
 
 // boxText prépare un texte pour Windows, qui refuse les caractères nuls : le

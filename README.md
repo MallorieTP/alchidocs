@@ -1,9 +1,9 @@
 # Alchidocs
 
-Alchidocs transforme des photos et des scans en fichiers PDF, sur votre ordinateur, sans connexion à Internet.
+Alchidocs transforme des photos et des scans en PDF sur votre ordinateur, hors connexion. Il reprend aussi le texte d’un PDF dans Word et ses tableaux dans Excel.
 Il sert quand des documents arrivent en photo (notes de réunion, fiche d'intervention, plan, courrier) et qu'un logiciel n'accepte que des PDF.
 
-**État au 31 décembre 2026 : logiciel en développement, sans certification.** Cette page dit ce qui a été essayé, comment, et ce qui ne l'a pas été. Voir aussi la [politique de sécurité](SECURITY.md).
+**État au 2 janvier 2027 : logiciel en développement, sans certification.** Cette page dit ce qui a été essayé, comment, et ce qui ne l'a pas été. Voir aussi la [politique de sécurité](SECURITY.md).
 
 [Alchidocs Bureautique](docs/BUREAUTIQUE.md) est un second programme expérimental pour les images et les documents Word (.docx et .docm). Sa diffusion reste bloquée.
 
@@ -27,7 +27,15 @@ Mesure privée du 31 décembre 2026, non rejouable par un tiers, faite sur un é
 
 Sur les scans, environ neuf références sur dix sont retrouvées. Une recherche qui ne trouve rien ne prouve pas l'absence.
 
-## En trois gestes
+## PDF → Word ou Excel
+
+Déposez uniquement des PDF. Si le programme reconnaît un tableau quadrillé dans les dix premières pages du premier PDF en deux secondes, il propose Excel. Sinon, il propose Word. Vous pouvez changer ce choix dans la fenêtre. Un dossier ou un dépôt mixte garde le mode images. Les modes Word et Excel ne mémorisent aucun réglage.
+
+**PDF → Word (modifiable)** crée un fichier `.docx` par PDF contenant du texte. Objectif : même page, même ligne, même texte. Le document utilise Times New Roman. Les signes absents de cette police (☐, →, emoji) prennent une police de symboles de Windows. Les liens internes et les signets ne sont pas repris. La présentation peut changer. Le programme ne lit pas les scans et signale les omissions dans le bilan. Voir les [essais et leurs limites](docs/UTILISATION.md#reprendre-le-texte-dans-word).
+
+**PDF → Excel (tableaux)** demande du vrai texte et un quadrillage. Les scans ne conviennent pas. Le mode crée un classeur `.xlsx` par PDF dont au moins un tableau est repris. Les originaux restent en place. **Comparez les chiffres, les lignes et les colonnes au PDF avant usage.** Si l’en-tête du tableau n’est pas répété à chaque page, chaque page donne une feuille. Le 02/01/2027, les essais ont porté sur 18 PDF quadrillés fictifs produits avec LibreOffice, Microsoft Edge et ReportLab, plus six PDF quadrillés produits avec Microsoft Excel. Toutes les cases ont été comparées à la source, sans écart sur ces exemples. Les PDF produits sur Mac n’ont pas été essayés. Voir les [essais et leurs limites](docs/UTILISATION.md#reprendre-un-tableau-dans-excel).
+
+## Images → PDF en trois gestes
 
 1. Mettez vos photos dans un dossier à elles.
 2. Double-cliquez sur `alchidocs.exe`, puis vérifiez les quatre dossiers affichés.
@@ -49,19 +57,19 @@ Quand un fichier n'a pas pu être converti, le bilan le dit, avec la raison :
 
 ![Le bilan avec trois fichiers laissés de côté : un document Word, un fichier texte et une photo illisible](docs/images/ecran-bilan-attention.png)
 
-## Ce que deviennent vos fichiers
+## Ce que deviennent vos fichiers en mode images
 
 - **Les PDF** arrivent dans le dossier « PDF créés ».
 - **Au double-clic, les images converties sont déplacées** dans le dossier « Originaux convertis » (`Traités`). Elles ne sont pas modifiées. Le dossier de départ se vide : c'est normal.
 - **Ce qui ne peut pas être converti est déplacé** dans le dossier « Fichiers en erreur » (`Erreurs`). Ne laissez donc dans le dossier de départ que ce qui est à convertir.
-- **Les PDF déjà reçus restent en place.** Seules les images sont converties.
+- **Les PDF déjà reçus restent en place.** Pour en reprendre les tableaux, choisissez le mode Excel.
 - **Pour réunir plusieurs photos en un seul PDF**, donnez-leur le même nom avec un numéro : `Compte rendu 4512.jpg`, `Compte rendu 4512 (2).jpg`, `Compte rendu 4512 (3).jpg`. La case « Regrouper » permet de couper ce regroupement.
 - **Aucun PDF n'est écrasé** : si le nom est pris, le nouveau s'appelle `… (2).pdf`.
 - **En ligne de commande**, sans les options `--done` et `--errors`, les originaux restent où ils sont.
 
 Formats lus : JPEG, PNG, HEIC et HEIF (photos d'iPhone), TIFF, BMP, GIF et WebP.
 
-La liste « Conversion » de la fenêtre montre aussi d'autres conversions (Word vers PDF, PDF vers Word, texte…). Elles sont marquées « indisponible » : elles ne sont pas reliées au programme et ne font rien.
+La liste « Conversion » de la fenêtre montre aussi d'autres conversions (Word vers PDF, PDF vers texte…). Elles sont marquées « indisponible » : elles ne sont pas reliées au programme et ne font rien.
 
 Le déplacement d'un original se fait par renommage. Entre deux disques, le programme copie le fichier, relit la copie et la compare à l'original, puis seulement retire l'original. Au moindre doute, il garde les deux, arrête le lot et demande de vérifier à la main : voir le [guide d'utilisation](docs/UTILISATION.md).
 
@@ -81,15 +89,15 @@ Le détail, avec les fichiers et les fonctions du code pour chaque point, est da
 | Bibliothèques Windows | Au démarrage, il demande à Windows de ne chercher les DLL que dans le dossier du système, pas dans le sien ni dans le dossier courant. | `cmd/alchidocs/dll_windows.go`. |
 | Ce qu'il écrit | Les dossiers choisis, des fichiers temporaires à côté des PDF et des copies, et ses réglages dans `%LOCALAPPDATA%\Alchidocs\alchidocs.ini`. Un fichier `alchidocs.ini` posé à côté du programme donne des réglages communs. Les images illisibles vont dans `Erreurs`. Les PDF reçus restent en place au double-clic. | Lecture du code ; réglages communs et rangement essayés le 31/12/2026. |
 | Quatre usages, un seul fichier | Double-clic, ligne de commande, serveur pour un assistant (`mcp --root`), surveillance d'un dossier (`--watch`). L'empreinte du fichier ne les distingue pas. | `alchidocs.exe --help`. |
-| Fabrication | Go 1.27.5, sans code C, sans assembleur dans les décodeurs. Les mêmes sources redonnent le même fichier à l'octet près. | Vérifié le 02/01/2027 sur la version 0.4.3 : deux compilations sur le poste de développement, même fichier. Pour la version 0.4.2, les machines Windows et Linux de GitHub ont retrouvé l'empreinte publiée. Le contrôle du dépôt public refait cette comparaison à chaque envoi.|
-| Composants | 19 bibliothèques, toutes en Go, listées avec leur version dans `go.mod`. Aucune faille connue atteinte. | `govulncheck` du 02/01/2027 sur la version 0.4.3 : « No vulnerabilities found ». Un contrôle sans alerte ne garantit pas l'absence de faille. |
-| Essais | 1 130 réussis, 3 ignorés, 0 échec sous Windows 11, y compris les essais qui ouvrent de vraies fenêtres et ceux qui lisent du texte avec le moteur de Windows. Sous Linux, dans un conteneur limité à 4 Go, tous les paquets passent. Sur la forge de développement, une demande de fusion ou un lancement manuel déclenche les essais Linux, les analyses Go pour Linux et Windows et la compilation croisée pour Windows. Sur le dépôt public GitHub, le workflow prévoit des essais Linux et Windows à chaque envoi et pour les demandes de fusion vers main. Dix séances d'essais par fichiers aléatoires de 30 secondes, sur la version 0.2.0 : aucun arrêt du programme. | `go test -count=1 -p 1 -tags "noasm purego" ./...` le 02/01/2027 sur la version 0.4.3, avec `ALCHIDOCS_ESSAI_FENETRES=1`, `ALCHIDOCS_ESSAI_OCR=1` et un second disque NTFS dans `ALCHIDOCS_ESSAI_AUTRE_DISQUE`, sur un poste où le français de Windows est installé. Ces essais couvrent les fenêtres, le moteur français, le diagnostic, le plafond de mémoire et l’arrêt de l’auxiliaire. Sans ces deux variables, les essais correspondants sont ignorés et la liste en est affichée. |
+| Fabrication | Go 1.27.5, sans code C, sans assembleur dans les décodeurs. Les mêmes sources redonnent le même fichier à l'octet près. | Vérifié le 02/01/2027 sur la version 0.5.0 : deux compilations sur le poste de développement, même fichier. Pour la version 0.4.3, les machines Windows et Linux de GitHub ont retrouvé l'empreinte publiée. Le contrôle du dépôt public refait cette comparaison à chaque envoi.|
+| Composants | 19 bibliothèques, toutes en Go, listées avec leur version dans `go.mod`. Aucune faille connue atteinte. | `govulncheck` du 02/01/2027 sur la version 0.5.0 : « No vulnerabilities found ». Un contrôle sans alerte ne garantit pas l'absence de faille. |
+| Essais | 1 493 réussis, 4 ignorés, 0 échec sous Windows 11, y compris les essais qui ouvrent de vraies fenêtres et ceux qui lisent du texte avec le moteur de Windows. Sous Linux, dans un conteneur limité à 4 Go, tous les paquets passent. Sur la forge de développement, une demande de fusion ou un lancement manuel déclenche les essais Linux, les analyses Go pour Linux et Windows et la compilation croisée pour Windows. Sur le dépôt public GitHub, le workflow prévoit des essais Linux et Windows à chaque envoi et pour les demandes de fusion vers main. Dix séances d'essais par fichiers aléatoires de 30 secondes, sur la version 0.2.0 : aucun arrêt du programme. | `go test -count=1 -p 1 -tags "noasm purego" ./...` le 02/01/2027 sur la version 0.5.0, avec `ALCHIDOCS_ESSAI_FENETRES=1`, `ALCHIDOCS_ESSAI_OCR=1` et un second disque NTFS dans `ALCHIDOCS_ESSAI_AUTRE_DISQUE`, sur un poste où le français de Windows est installé. Ces essais couvrent les fenêtres, le moteur français, le diagnostic, le plafond de mémoire et l’arrêt de l’auxiliaire. Sans ces deux variables, les essais correspondants sont ignorés et la liste en est affichée. |
 | Signature | **Le programme n'est pas signé.** Windows peut afficher un avertissement au premier lancement. | Autoriser par empreinte SHA-256 (AppLocker, WDAC), reçue par un autre canal que le fichier. |
 
-Empreinte SHA-256 d'`alchidocs.exe` en version 0.4.3, compilé par `build.ps1` à partir de ces sources :
+Empreinte SHA-256 d'`alchidocs.exe` en version 0.5.0, compilé par `build.ps1` à partir de ces sources :
 
 ```
-45601277a4370a94047e76943ef683a02f677aa8674fd09e938fa92fc5d31b7d
+47f53cb933b28ea654fc56f943401cdc70bd37267ba55fdec98d0d89a03e2e7a
 ```
 
 Un changement du code change cette empreinte : elle est alors mise à jour ici et dans le [journal](CHANGELOG.md).
@@ -102,7 +110,7 @@ Un changement du code change cette empreinte : elle est alors mise à jour ici e
 - **Le format HEIC repose sur HEVC, couvert par des brevets.** La bibliothèque utilisée ne donne aucun droit sur eux : voir [licences et distribution](docs/LICENCES-ET-DISTRIBUTION.md).
 - 1 000 entrées au plus par lancement (fichiers écartés compris), 512 Mo par fichier, 200 millions de pixels par image, cinq minutes pour assembler un PDF. Avec l’OCR, prévoir en plus un délai de 30 secondes par page et une tentative d’assemblage avec texte de cinq minutes. Le [détail des délais](docs/SERVICE-INFORMATIQUE.md) précise les limites de l’arrêt pendant le décodage.
 - La reconnaissance est réservée aux images sous Windows. Elle ne s’applique pas aux PDF reçus.
-- Word, Excel et PowerPoint ne sont pas convertis. Les sous-dossiers ne sont pas lus.
+- Les fichiers Word, Excel et PowerPoint ne sont pas acceptés en entrée. Les sous-dossiers ne sont pas lus.
 - Les messages sont en français.
 
 ## Obtenir le programme
