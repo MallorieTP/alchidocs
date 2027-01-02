@@ -14,7 +14,9 @@ import (
 
 // Form est ce que montre la fenêtre de lancement.
 type Form struct {
-	Excel, Word       bool
+	Excel, Word, ODF  bool
+	PPTX              bool
+	Image             string
 	Bureau            bool
 	OCR               bool
 	In                string // dossier à convertir ; si Dropped, ce qui a été déposé
@@ -128,7 +130,7 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 			initial.In, initial.Dropped = dropped(paths), true
 		}
 		chosen, proceed, err := d.ShowForm(initial, func(f Form) (string, bool) {
-			if f.Excel || f.Word {
+			if f.PDFExport() {
 				return previewPDF(pdfOptions(f, paths, pdf))
 			}
 			candidate := runOptions(apply(f), paths)
@@ -142,7 +144,7 @@ func doubleClick(paths []string, exeDir, userDir string, stdout io.Writer, d Dis
 		case !proceed:
 			return 0
 		}
-		if chosen.Excel || chosen.Word {
+		if chosen.PDFExport() {
 			o := pdfOptions(chosen, paths, pdf)
 			o.Detection = detection
 			return convertDrop(o, stdout, d)

@@ -13,6 +13,8 @@ func PreviewCapabilities() []plan.Capability {
 			reason = "Disponible avec --word, hors de ce plan. " + reason
 		} else if c.Operational && c.Output == "xlsx" {
 			reason = "Disponible avec --excel, hors de ce plan. " + reason
+		} else if c.Operational && c.Input == "pdf" {
+			reason = "Disponible avec --" + c.Output + ", hors de ce plan. " + reason
 		} else if c.Operational {
 			reason = "Disponible par le flux images→PDF historique distinct, pas par ce plan conservant les originaux. " + reason
 		}

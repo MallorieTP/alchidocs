@@ -281,6 +281,15 @@ func TestExcelBilanNonEcrit(t *testing.T) {
 	}
 }
 
+func TestRepeatedRowsReport(t *testing.T) {
+	res := run.PDFResult{Files: []run.PDFFile{{PDF: "stock.pdf", XLSX: "stock.xlsx", Pages: 3, Tables: 1, Rows: 4, RepeatedRowsRemoved: []int{2, 3}}}}
+	text := pdfSummary(res, "sortie", false)
+	data, err := json.Marshal(res)
+	if err != nil || res.ExitCode() != 0 || !strings.Contains(text, "Rangée répétée retirée, pages 2, 3.") || !bytes.Contains(data, []byte(`"repeated_rows_removed":[2,3]`)) {
+		t.Fatal(text, string(data), err)
+	}
+}
+
 func TestSummaryCitesPagesWithoutTable(t *testing.T) {
 	text := pdfSummary(run.PDFResult{Files: []run.PDFFile{{PDF: "stock.pdf", XLSX: "stock.xlsx", Pages: 3, Tables: 1, Rows: 4, Empty: []int{1, 3}}}}, "sortie", false)
 	if !strings.Contains(text, "Sans tableau reconnu : page 1, 3.") {

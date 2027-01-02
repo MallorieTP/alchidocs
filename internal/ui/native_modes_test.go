@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -10,10 +11,28 @@ import (
 func TestNativeModesUseCommonCatalogue(t *testing.T) {
 	c := conversion.Snapshot()
 	modes := nativeModes(c)
-	if len(modes) != 8 || !nativeLegacyAllowed(modes, 0) || !strings.Contains(modes[0].note, "rangés dans Traités") || !strings.Contains(modes[0].note, "PDF reçus restent en place") {
+	if len(modes) != 11 || !nativeLegacyAllowed(modes, 0) || !strings.Contains(modes[0].note, "rangés dans Traités") || !strings.Contains(modes[0].note, "PDF reçus restent en place") {
 		t.Fatal(modes)
 	}
 	for i, m := range modes[1:] {
+		if i+1 == pptxModeIndex {
+			if !m.pptx || m.label != "PDF → PowerPoint (modifiable)" {
+				t.Fatal(m)
+			}
+			continue
+		}
+		if (i+1 == pngModeIndex || i+1 == jpegModeIndex) && runtime.GOOS == "windows" {
+			if m.image == "" || m.label != "PDF → images ("+strings.ToUpper(m.image)+")" || !strings.Contains(m.note, "150 ppp") {
+				t.Fatal(m)
+			}
+			continue
+		}
+		if i+1 == odtModeIndex || i+1 == odsModeIndex {
+			if !m.odf || m.legacy || m.word != (i+1 == odtModeIndex) || m.excel != (i+1 == odsModeIndex) || !strings.Contains(m.label, "(LibreOffice)") {
+				t.Fatal(m)
+			}
+			continue
+		}
 		if i+1 == wordModeIndex {
 			if !m.word || m.excel || m.legacy || m.label != "PDF → Word (modifiable)" || !strings.Contains(m.note, "Objectif : même page, même ligne, même texte") || !strings.Contains(m.note, "Scans") {
 				t.Fatal(m)
@@ -41,6 +60,21 @@ func TestNativeModesUseCommonCatalogue(t *testing.T) {
 	}
 	if modes[7].excel || !strings.Contains(modes[7].label, "CSV") {
 		t.Fatal(modes[7])
+	}
+}
+
+func TestCatalogueVisuelAmbigu(t *testing.T) {
+	for index, format := range map[int]string{pptxModeIndex: "pptx", pngModeIndex: "png", jpegModeIndex: "jpeg"} {
+		c := conversion.Snapshot()
+		for _, r := range c.Routes {
+			if r.Input == "pdf" && r.Output == format {
+				c.Routes = append(c.Routes, r)
+				break
+			}
+		}
+		if nativeModes(c)[index].exportPDF() {
+			t.Fatal(format)
+		}
 	}
 }
 

@@ -33,8 +33,14 @@ func (*Windows) ShowForm(form cli.Form, check func(cli.Form) (string, bool)) (ch
 		if !ok {
 			return form, false, nil
 		}
-		fmt.Print("Convertir ? [O/n, w pour Word, e pour Excel] ")
+		fmt.Print("Convertir ? [O/n, w pour Word, e pour Excel, odt ou ods pour LibreOffice, pptx pour PowerPoint] ")
 		switch answer() {
+		case "pptx":
+			form.Excel, form.Word, form.ODF, form.PPTX = false, false, false, true
+		case "odt":
+			form.Excel, form.Word, form.ODF = false, true, true
+		case "ods":
+			form.Excel, form.Word, form.ODF = true, false, true
 		case "w", "word":
 			form.Excel, form.Word = false, true
 		case "e", "excel":

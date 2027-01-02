@@ -36,7 +36,7 @@ func TestCatalogueUnavailableAllPrototypeModes(t *testing.T) {
 	}
 }
 func TestIncompatibleSourceAndModes(t *testing.T) {
-	for _, x := range []Choice{{ToPDF, PDF, "pdf", "destination-demo", []string{"scan"}}, {FromPDF, Visual, "png", "destination-demo", []string{"photo"}}, {FromPDF, Text, "docx", "destination-demo", []string{"scan"}}, {FromPDF, Editable, "pptx", "destination-demo", []string{"scan"}}, {ToPDF, PDF, "pdf", "destination-demo", []string{"old"}}} {
+	for _, x := range []Choice{{ToPDF, PDF, "pdf", "destination-demo", []string{"scan"}}, {FromPDF, Visual, "png", "destination-demo", []string{"photo"}}, {FromPDF, Text, "docx", "destination-demo", []string{"scan"}}, {FromPDF, Editable, "png", "destination-demo", []string{"scan"}}, {ToPDF, PDF, "pdf", "destination-demo", []string{"old"}}} {
 		r := Prepare(x, DemoSources(), DemoTargets(), DemoCatalogue())
 		if r.CapabilityReady || r.CanExecute {
 			t.Fatalf("incompatible %v approved", x)

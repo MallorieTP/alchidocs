@@ -59,8 +59,8 @@ func TestDoubleHeader(t *testing.T) {
 			at(55, 110, "Entretien") + at(15, 70, "Poste") + at(115, 70, "Date") + at(15, 30, "Four") + at(115, 30, v)
 	}
 	a := one(t, pdf(page("22/02/2026"), page("23/02/2026")))
-	check(t, a, "Entretien|", "Poste|Date", "Four|22/02/2026", "Four|23/02/2026")
-	if a.Header != 2 || len(a.Merges) != 1 || a.Rows[3][1].Kind != Date {
+	check(t, a, "Entretien|", "Poste|Date", "Four|22/02/2026", "Entretien|", "Poste|Date", "Four|23/02/2026")
+	if a.Header != 2 || len(a.Merges) != 2 || a.Merges[1].Row != 3 || a.Rows[5][1].Kind != Date {
 		t.Fatal(a)
 	}
 }

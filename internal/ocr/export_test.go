@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"testing"
 
+	"alchidocs/internal/auxiliaire"
 	"alchidocs/internal/imgload"
 )
 
@@ -14,5 +15,7 @@ func SetRunner(t *testing.T, run func(*exec.Cmd) error) {
 	runAuxiliary = run
 }
 
-func ServeTest() error                 { return serveRequest(os.Stdin, os.Stdout, imgload.MemoryCap) }
-func RunProtected(cmd *exec.Cmd) error { return runProtected(cmd) }
+func ServeTest() error {
+	return serveRequest(os.Stdin, os.Stdout, imgload.MemoryCap)
+}
+func RunProtected(cmd *exec.Cmd) error { return auxiliaire.Run(cmd) }

@@ -115,8 +115,10 @@ type Drawing struct {
 	letters        []letter
 	runLengths     []int
 	hasImage, Scan bool
+	NeedsRender    bool
 	zones          []zone
 	gridAxes       matrix
+	Curves         []Segment // enveloppes des courbes tracées, dans le repère des grilles
 	order          int
 }
 
@@ -172,6 +174,7 @@ func (d *document) readPage(p page) (out *Drawing) {
 		buf = d.stream(d.get(p.contents).(types.StreamDict))
 	}
 	initial := state{cm: m, clip: clip, scale: 1, width: 1, space: [2]string{"1", "1"}, alpha: [2]float64{1, 1}}
+	before := d.chars
 	a.run(buf, p.res, initial, 0)
 	if list := d.get(p.annots); list != nil {
 		for _, o := range list.(types.Array) {
@@ -180,6 +183,8 @@ func (d *document) readPage(p page) (out *Drawing) {
 			a.annotation(o, p.res, initial)
 		}
 	}
+	// Même un texte invisible interdit de remplacer la page par son rendu.
+	a.NeedsRender = a.NeedsRender && d.chars == before
 	a.Scan = a.Scan && !a.layout
 	a.contrastingEdges()
 	a.letters = a.visible()
@@ -193,6 +198,10 @@ func (d *document) readPage(p page) (out *Drawing) {
 	}
 	// Les zones doivent rester dans le même repère à chaque projection.
 	a.gridAxes = a.axes()
+	for i, c := range a.Curves {
+		b := a.gridAxes.rect([]float64{c.X, c.Y, c.End, c.EndY})
+		a.Curves[i] = Segment{X: b.l, Y: b.b, End: b.r, EndY: b.t}
+	}
 	for i, z := range a.zones {
 		a.zones[i].possibleBackground = z.possibleBackground && a.gridAxes.axisAligned()
 		a.zones[i].box = a.gridAxes.rect([]float64{z.l, z.b, z.r, z.t})
@@ -564,7 +573,7 @@ func (a *Drawing) run(buf []byte, res types.Dict, s state, depth int) {
 				}
 				a.order++
 				a.mark(b, Uncertain)
-				a.warn("dessin non repris")
+				a.warn(DrawingReason)
 			}
 		case "w":
 			s.width = math.Abs(num(0))
@@ -644,6 +653,12 @@ func (a *Drawing) run(buf []byte, res types.Dict, s state, depth int) {
 					w := max(.5, s.width*max(math.Hypot(s.cm[0], s.cm[1]), math.Hypot(s.cm[2], s.cm[3]))/2)
 					a.mark(box{b.l - w, b.b - w, b.r + w, b.t + w}.cut(s.clip), Uncertain)
 				} else if strings.ContainsAny(op, "SsBb") && s.alpha[1] > 0 && (!a.layout || !curve) {
+					if curve {
+						b, _ := outline(nil, bends)
+						if b = b.cut(s.clip); !b.empty() {
+							a.Curves = append(a.Curves, Segment{X: b.l, Y: b.b, End: b.r, EndY: b.t})
+						}
+					}
 					for _, e := range path {
 						if q, ok := clipEdge(e, s.clip); ok {
 							if s.rough && (!a.layout || !a.encloses(s, bounds(q.a, q.b))) {
@@ -749,6 +764,7 @@ const thin = 3
 func (s state) uncertain() bool { return s.mask || s.blend || s.textMask || s.group }
 
 const ImageReason = Uncertain + " (image dans le tableau)"
+const DrawingReason = "dessin non repris"
 
 type zone struct {
 	box
@@ -785,6 +801,11 @@ func (a *Drawing) paintFill(s state, path []edge, bends []point, starts []int) {
 		}
 	}
 	b, _ := outline(path, bends)
+	if len(bends) > 0 && !a.layout {
+		// Un remplissage courbe peut masquer du texte. Garder le refus.
+		a.mark(b.cut(s.clip), DrawingReason)
+		return
+	}
 	a.mark(b.cut(s.clip), Uncertain)
 }
 
@@ -1011,11 +1032,12 @@ func (m matrix) axisAligned() bool { return m[0] == 0 && m[3] == 0 || m[1] == 0 
 func (a *Drawing) markImage(s state, img *types.StreamDict) {
 	b := s.cm.rect([]float64{0, 0, 1, 1}).cut(s.clip)
 	if !s.hide && !b.empty() && s.alpha[0] > 0 {
+		large := b.area() >= a.page.area()*.5
 		if a.layout {
 			a.hasImage = true
-			a.picture(img, s, b)
+			a.picture(img, s, b, large)
 		}
-		a.Scan = a.Scan || b.area() >= a.page.area()*.5
+		a.Scan = a.Scan || large
 		a.order++
 		a.zones = append(a.zones, zone{box: b, reason: ImageReason, order: a.order,
 			possibleBackground: !s.rough && !s.uncertain() && s.cm.axisAligned()})
@@ -1043,9 +1065,15 @@ func clipEdge(e edge, b box) (edge, bool) {
 // Ramener les deux directions dominantes du quadrillage aux axes, y vers le bas.
 func (a *Drawing) axes() matrix {
 	u, v := point{1, 0}, point{0, 1}
-	var w, h float64
+	var w, h, horizontal, vertical float64
 	for _, e := range a.edges {
 		dx, dy := e.b.x-e.a.x, e.b.y-e.a.y
+		if dy == 0 {
+			horizontal += math.Abs(dx)
+		}
+		if dx == 0 {
+			vertical += math.Abs(dy)
+		}
 		if math.Abs(dx) > w && math.Abs(dy) < .4*math.Abs(dx) {
 			u = point{1, dy / dx}
 			w = math.Abs(dx)
@@ -1054,6 +1082,10 @@ func (a *Drawing) axes() matrix {
 			v = point{dx / dy, 1}
 			h = math.Abs(dy)
 		}
+	}
+	// Un trait oblique isolé plus long que la grille ne doit pas l'incliner.
+	if horizontal >= 2*w && vertical >= 2*h {
+		u.y, v.x = 0, 0
 	}
 	det := 1 - u.y*v.x
 	m := matrix{1 / det, u.y / det, -v.x / det, -1 / det}

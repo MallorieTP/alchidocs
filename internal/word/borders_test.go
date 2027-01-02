@@ -100,6 +100,30 @@ func TestBordsEtDessins(t *testing.T) {
 	}
 }
 
+func TestBordsFusionVerticale(t *testing.T) {
+	grid := strings.Replace(lattice, "10 50 m", "110 50 m", 1)
+	for _, tt := range []struct {
+		stroke, odt, docx string
+	}{
+		{"1 0 0 RG 10 50 m 10 10 l S ", `svg:stroke-color="#FF0000"`, `<w:left w:val="single" w:sz="8" w:color="FF0000"`},
+		{"1.04 w 110 50 m 110 10 l S ", `svg:stroke-width="1.0400pt"`, `<a:ln w="13208">`},
+		{"2 w 110 50 m 110 10 l S ", `svg:stroke-width="2.0000pt"`, `<w:right w:val="single" w:sz="16"`},
+	} {
+		b := pdf(grid + tt.stroke + at(20, 70, "Stock") + at(120, 30, "12"))
+		_, doc := convert(t, b)
+		has(t, doc, `<w:vMerge w:val="continue"/>`, tt.docx)
+		r, err := ConvertODT(t.Context(), b, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := checkODF(t, r.ODT, "text")["content.xml"]
+		has(t, content, `table:number-rows-spanned="2"`)
+		if strings.Count(content, "<draw:line ") != 7 || !strings.Contains(content, tt.odt) {
+			t.Errorf("dessins de la grille perdus pour %s", tt.stroke)
+		}
+	}
+}
+
 func TestLimitesDeGrille(t *testing.T) {
 	// Isoler l'attribution des dessins : un trait en trop peut aussi empêcher
 	// la reconnaissance de la grille en amont.

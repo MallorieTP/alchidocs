@@ -72,26 +72,56 @@ func (p *page) rotated(chars []glyph, segments []lecture.Segment) ([]glyph, []tu
 		p.scripts(groups[q])
 		rr := p.separateRuns(rows(groups[q]))
 		for i, l := range p.lines(rr, limit) {
-			turned = append(turned, turnedLine{l, rr[i][0].Order, q})
+			first, last := rr[i][0].Order, rr[i][0].Order
+			for _, c := range rr[i] {
+				first, last = min(first, c.Order), max(last, c.Order)
+			}
+			// Une ligne réunie ne peut plus entourer un objet intercalé.
+			if last-first+1 > len(rr[i]) {
+				p.warn("ordre des superpositions incertain")
+			}
+			turned = append(turned, turnedLine{l, first, q})
 		}
 	}
 	sort.SliceStable(turned, func(i, j int) bool { return turned[i].order < turned[j].order })
 	return groups[0], turned
 }
-func (p *page) turn(l turnedLine) {
-	q := l.q
-	w, h := max(1, l.end-l.x+2), 1.13*l.size
-	x, y := l.x+w/2, l.y-.3*h
+func (p *page) unorient(x, y float64, q int) (float64, float64) {
 	switch q {
 	case 1:
-		x, y = p.Width-y, x
+		return p.Width - y, x
 	case 2:
-		x, y = p.Width-x, p.Height-y
+		return p.Width - x, p.Height - y
 	case 3:
-		x, y = y, p.Height-x
+		return y, p.Height - x
 	}
+	return x, y
+}
+
+// Le cadre tourné occupe le premier plan dans les trois formats.
+func (p *page) turnedBox(l turnedLine) lecture.Shape {
+	h := 1.13 * l.size
+	x, y := p.unorient(l.x, l.y-.8*h, l.q)
+	u, v := p.unorient(l.end+2, l.y+.2*h, l.q)
+	return lecture.Shape{X: min(x, u), End: max(x, u), Y: p.Height - min(y, v), EndY: p.Height - max(y, v), Order: l.order}
+}
+
+func (p *page) turn(l turnedLine) {
+	if p.pptx != nil {
+		p.body, p.pptx.front = p.pptx.front, p.body
+		p.slideText([]line{l.line}, 1.13*l.size, l.q)
+		p.body, p.pptx.front = p.pptx.front, p.body
+		return
+	}
+	q := l.q
+	w, h := max(1, l.end-l.x+2), 1.13*l.size
+	x, y := p.unorient(l.x+w/2, l.y-.3*h, q)
 	cx, cy := round(12700*w), max(1, round(12700*h))
 	p.id++
+	if p.odt != nil {
+		p.odtTurn(l, x, y, w, h)
+		return
+	}
 	p.anchor(round(12700*(x-w/2)), round(12700*(y-h/2)), cx, cy, false, true)
 	p.print(shapeStart+`<a:xfrm rot="%d"><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p><w:pPr>`, q*5400000, cx, cy)
 	if len(l.tabs) > 0 {

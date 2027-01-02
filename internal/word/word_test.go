@@ -56,7 +56,9 @@ func convert(t testing.TB, b []byte) (Result, string) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	return r, parts(t, r.DOCX)["word/document.xml"]
+	doc := parts(t, r.DOCX)["word/document.xml"]
+	compareODT(t, b, r, doc)
+	return r, doc
 }
 func has(t testing.TB, doc string, parts ...string) {
 	t.Helper()
@@ -196,13 +198,18 @@ func TestErreurs(t *testing.T) {
 		{[]byte("%PDF-1.6 /Encrypt "), nil, ErrEncrypted}, {pdf(""), make([]int, 201), ErrTooBig},
 		{pdf(at(30, 80, "Stock"), strings.Repeat("q ", 257)), nil, ErrTooBig},
 	} {
-		r, e := Convert(t.Context(), tt.b, Options{tt.pages})
-		if !errors.Is(e, tt.err) || !reflect.DeepEqual(r, Result{}) {
-			t.Fatal(e, tt.err)
+		for _, convert := range []func(context.Context, []byte, Options) (Result, error){Convert, ConvertODT} {
+			r, e := convert(t.Context(), tt.b, Options{tt.pages})
+			if !errors.Is(e, tt.err) || !reflect.DeepEqual(r, Result{}) {
+				t.Fatal(e, tt.err)
+			}
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
+	if _, e := ConvertODT(ctx, pdf(""), Options{}); e != context.Canceled {
+		t.Fatal(e)
+	}
 	if _, e := Convert(ctx, pdf(""), Options{}); e != context.Canceled {
 		t.Fatal(e)
 	}

@@ -21,6 +21,7 @@ import (
 	"alchidocs/internal/imgload"
 	"alchidocs/internal/mcpsrv"
 	"alchidocs/internal/ocr"
+	"alchidocs/internal/rendu"
 	"alchidocs/internal/run"
 	"alchidocs/internal/watch"
 )
@@ -37,7 +38,7 @@ var (
 	runWatch = watch.Run
 )
 
-const usage = `Alchidocs transforme des images en PDF ou des PDF en Word ou Excel, hors connexion.
+const usage = `Alchidocs transforme des images en PDF ou des PDF en Word, Excel, ODT, ODS, PowerPoint ou images, hors connexion.
 
 Utilisation :
   alchidocs --in <dossier ou fichiers> --out <dossier> [options]
@@ -76,7 +77,9 @@ Avec --watch seulement :
 `
 
 type options struct {
-	excel, word                               bool
+	pptx                                      bool
+	image, dpi                                string
+	excel, word, odf                          bool
 	pages                                     string
 	images, bureau                            bool
 	in                                        []string
@@ -92,16 +95,21 @@ func parse(args []string) (options, error) {
 	var o options
 	mode := ""
 	if !run.BureauInstalled() {
-		o.excel = slices.Contains(args, "--excel")
-		o.word = slices.Contains(args, "--word")
-		switch {
-		case o.excel && o.word:
-			return o, errors.New("Choisissez --word ou --excel, un seul à la fois.")
-		case o.excel:
-			mode = "--excel"
-		case o.word:
-			mode = "--word"
+		for _, flag := range []string{"--excel", "--word", "--ods", "--odt", "--pptx", "--png", "--jpeg"} {
+			if slices.Contains(args, flag) {
+				if mode != "" {
+					return o, errors.New("Choisissez un seul format parmi --word, --excel, --odt, --ods, --pptx, --png et --jpeg.")
+				}
+				mode = flag
+			}
 		}
+		o.pptx = mode == "--pptx"
+		if mode == "--png" || mode == "--jpeg" {
+			o.image = mode[2:]
+		}
+		o.word = mode == "--word" || mode == "--odt"
+		o.excel = mode == "--excel" || mode == "--ods"
+		o.odf = mode == "--odt" || mode == "--ods"
 	}
 	for i := 0; i < len(args); i++ {
 		if !strings.HasPrefix(args[i], "-") && !isOption(args[i]) {
@@ -116,6 +124,10 @@ func parse(args []string) (options, error) {
 					return o, fmt.Errorf("%s ne prend pas de valeur.", mode)
 				}
 				continue
+			case "--dpi":
+				if o.image == "" || o.dpi != "" {
+					return o, errors.New("Indiquez --dpi une seule fois avec --png ou --jpeg.")
+				}
 			case "--in", "--out", "--pages", "--json":
 			default:
 				return o, fmt.Errorf("L’option %s ne s’applique pas à %s.", name, mode)
@@ -124,7 +136,7 @@ func parse(args []string) (options, error) {
 			if run.BureauInstalled() {
 				return o, errors.New("--pages exige --excel.")
 			}
-			return o, errors.New("--pages exige --excel ou --word.")
+			return o, errors.New("--pages exige --excel, --word, --ods, --odt, --pptx, --png ou --jpeg.")
 		}
 		if name == "--pages" && o.pages != "" {
 			return o, errors.New("Indiquez --pages une seule fois.")
@@ -153,8 +165,8 @@ func parse(args []string) (options, error) {
 		}
 
 		dest := map[string]*string{"--out": &o.out, "--done": &o.done, "--errors": &o.errors, "--report": &o.report, "--group": &o.group, "--quality": &o.quality,
-			"--every": &o.every, "--settle": &o.settle, "--log": &o.log, "--pages": &o.pages}[name]
-		if dest == nil && name != "--in" {
+			"--every": &o.every, "--settle": &o.settle, "--log": &o.log, "--dpi": &o.dpi, "--pages": &o.pages}[name]
+		if name == "--dpi" && o.image == "" || dest == nil && name != "--in" {
 			return o, fmt.Errorf("Option inconnue : %s", name)
 		}
 		if !joined && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
@@ -241,8 +253,12 @@ func isOption(arg string) bool {
 // programme ; userDir, celui des réglages de la personne, vide s'il est inconnu ; d, les
 // fenêtres (nil : aucune, tout s'écrit sur stdout).
 func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Display) int {
-	if len(args) == 1 && args[0] == ocr.Command {
-		if err := ocr.Serve(os.Stdin, stdout, MemoryCapped); err != nil {
+	if len(args) == 1 && (args[0] == ocr.Command || args[0] == rendu.Command) {
+		serve := ocr.Serve
+		if args[0] == rendu.Command {
+			serve = rendu.Serve
+		}
+		if err := serve(os.Stdin, stdout, MemoryCapped); err != nil {
 			fmt.Fprintln(stderr, err)
 			if errors.Is(err, ocr.ErrNoCap) {
 				return 4
@@ -291,7 +307,7 @@ func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Dis
 				help += run.BureauUnavailable + "\n"
 			}
 		} else {
-			help += excelHelp + wordHelp
+			help += excelHelp + wordHelp + slideImageHelp
 		}
 		fmt.Fprint(stdout, help)
 		return 0
@@ -299,7 +315,7 @@ func Main(args []string, exeDir, userDir string, stdout, stderr io.Writer, d Dis
 		fmt.Fprintf(stdout, "alchidocs %s\n", Version)
 		return 0
 	}
-	if o.excel || o.word {
+	if o.excel || o.word || o.pptx || o.image != "" {
 		return pdfCommand(o, stdout, stderr)
 	}
 	opts, optsErr := settings(o)

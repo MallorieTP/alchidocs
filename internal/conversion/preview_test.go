@@ -20,7 +20,7 @@ func TestNewPreviewUsesOneCatalogueWithoutPermission(t *testing.T) {
 		direction plan.Direction
 		mode      plan.Mode
 		output    string
-	}{{"photo", plan.ToPDF, plan.PDF, "pdf"}, {"doc", plan.ToPDF, plan.PDF, "pdf"}, {"scan", plan.FromPDF, plan.Visual, "png"}, {"scan", plan.FromPDF, plan.Editable, "docx"}, {"scan", plan.FromPDF, plan.Editable, "xlsx"}} {
+	}{{"photo", plan.ToPDF, plan.PDF, "pdf"}, {"doc", plan.ToPDF, plan.PDF, "pdf"}, {"scan", plan.FromPDF, plan.Visual, "png"}, {"scan", plan.FromPDF, plan.Visual, "jpeg"}, {"scan", plan.FromPDF, plan.Editable, "pptx"}, {"scan", plan.FromPDF, plan.Editable, "docx"}, {"scan", plan.FromPDF, plan.Editable, "xlsx"}} {
 		r := plan.Prepare(plan.Choice{Direction: tc.direction, Mode: tc.mode, Output: tc.output, ID: "destination-demo", SourceIDs: []string{tc.id}}, plan.DemoSources(), plan.DemoTargets(), p)
 		if !r.CanReview || r.CanExecute || r.CapabilityReady || len(r.Items) != 1 || r.Items[0].State != plan.Unavailable || r.Items[0].Evidence == "" {
 			t.Fatal(tc, r)

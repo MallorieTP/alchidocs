@@ -92,6 +92,7 @@ func TestWorkbook(t *testing.T) {
 	}
 	b.Merges = []Merge{{2, 0, 1, 2}}
 	tables := []Table{a, b}
+	checkODS(t, tables)
 	data, e := XLSX(tables)
 	if e != nil {
 		t.Fatal(e)
@@ -155,22 +156,24 @@ func readCells(t *testing.T, data string) map[string]string {
 }
 
 func TestLimits(t *testing.T) {
-	for _, s := range []string{"\x01", "\xff", "\ufffe", strings.Repeat("x", 32768), strings.Repeat("🌡", 16384)} {
-		if _, e := XLSX([]Table{column(s)}); e == nil {
-			t.Fatal("texte invalide accepté")
+	for _, encode := range []func([]Table) ([]byte, error){XLSX, ODS} {
+		for _, s := range []string{"\x01", "\xff", "\ufffe", strings.Repeat("x", 32768), strings.Repeat("🌡", 16384)} {
+			if _, e := encode([]Table{column(s)}); e == nil {
+				t.Fatal("texte invalide accepté")
+			}
 		}
-	}
-	if _, e := XLSX([]Table{column(strings.Repeat("x", 32767))}); e != nil {
-		t.Fatal(e)
-	}
-	for _, a := range []Table{
-		{Rows: [][]Cell{make([]Cell, 16385)}},
-		{Rows: make([][]Cell, 1048577)},
-		{Rows: [][]Cell{{{Kind: Number, Number: "1<2"}}}},
-		{Rows: [][]Cell{{{}, {Kind: Text, Text: "12"}}}, Merges: []Merge{{0, 0, 1, 2}}},
-	} {
-		if _, e := XLSX([]Table{a}); e == nil {
-			t.Fatal("classeur invalide accepté")
+		if _, e := encode([]Table{column(strings.Repeat("x", 32767))}); e != nil {
+			t.Fatal(e)
+		}
+		for _, a := range []Table{
+			{Rows: [][]Cell{make([]Cell, 16385)}},
+			{Rows: make([][]Cell, 1048577)},
+			{Rows: [][]Cell{{{Kind: Number, Number: "1<2"}}}},
+			{Rows: [][]Cell{{{}, {Kind: Text, Text: "12"}}}, Merges: []Merge{{0, 0, 1, 2}}},
+		} {
+			if _, e := encode([]Table{a}); e == nil {
+				t.Fatal("classeur invalide accepté")
+			}
 		}
 	}
 	if ref(1048575, 16383) != "XFD1048576" {

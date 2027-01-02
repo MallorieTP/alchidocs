@@ -97,12 +97,12 @@ func TestWordLot(t *testing.T) {
 	if code != 1 || e != "" {
 		t.Fatal(code, s, e)
 	}
-	for _, part := range []string{"2 pages, 1 ligne", "page 2", "sans texte repris", "Aucun document Word créé", "aucun texte repris", "scannée"} {
+	for _, part := range []string{"2 pages, 1 ligne", "page 2", "sans texte repris", "scannée"} {
 		if !strings.Contains(s, part) {
 			t.Error(part, s)
 		}
 	}
-	wantFolder(t, out, "entretien.docx")
+	wantFolder(t, out, "entretien.docx", "scan.docx")
 	wantFolder(t, in, "entretien.pdf", "notes.txt", "scan.pdf")
 }
 
@@ -112,14 +112,46 @@ func TestWordScanSeul(t *testing.T) {
 	put(t, pdf, samplePDF(reading, scanPage))
 	code, s, e := call(t, root, "--word", "--in", pdf, "--out", out, "--pages", "2", "--json")
 	var res run.PDFResult
-	if code != 1 || e != "" || json.Unmarshal([]byte(s), &res) != nil || len(res.Files) != 1 || !strings.Contains(s, `"lines": 0`) || strings.Contains(s, `"docx"`) {
+	if code != 1 || e != "" || json.Unmarshal([]byte(s), &res) != nil || len(res.Files) != 1 || !strings.Contains(s, `"lines": 0`) || !strings.Contains(s, `"docx"`) {
 		t.Fatal(code, s, e)
 	}
 	f := res.Files[0]
 	if f.Pages != 1 || len(f.Issues) == 0 || f.Issues[0].Page != 2 || !strings.Contains(f.Issues[0].Reason, "scannée") {
 		t.Fatal(s)
 	}
-	wantFolder(t, out)
+	wantFolder(t, out, "temperature.docx")
+}
+
+func TestPageNonReprise(t *testing.T) {
+	// Le cisaillement ne peut pas être remplacé par un quart de tour.
+	scan := strings.Replace(scanPage, "300 0 0 300", "100 0 20 100", 1)
+	for _, format := range []string{"--pptx", "--word", "--odt"} {
+		t.Run(format, func(t *testing.T) {
+			root, in, out := dirs(t)
+			pdf := filepath.Join(in, "entretien.pdf")
+			put(t, pdf, samplePDF(schedule, reading, scan))
+			for _, pages := range []string{"1,3", "3"} {
+				code, s, e := call(t, root, format, "--in", pdf, "--out", out, "--pages", pages, "--json")
+				var res run.PDFResult
+				if code != 1 || e != "" || json.Unmarshal([]byte(s), &res) != nil || len(res.Files) != 1 {
+					t.Fatal(code, e)
+				}
+				f := res.Files[0]
+				if (f.DOCX+f.ODT+f.PPTX != "") != (pages == "1,3") {
+					t.Fatal(pages, f.Issues)
+				}
+				found := false
+				for _, issue := range f.Issues {
+					if issue.Page == 3 && strings.Contains(issue.Reason, "vide") {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("page vide non signalée", f.Issues)
+				}
+			}
+		})
+	}
 }
 
 func TestWordRefus(t *testing.T) {

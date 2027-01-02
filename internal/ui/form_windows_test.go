@@ -222,8 +222,11 @@ func TestFenetreLancement(t *testing.T) {
 				t.Fatal("conversion nouvelle acceptée")
 			}
 			formProc(f.hwnd, wmCommand, uintptr(idMode|cbnSelChange<<16), uintptr(f.modeControl))
-			if i == excelModeIndex || i == wordModeIndex {
-				if f.form.Excel != (i == excelModeIndex) || f.form.Word != (i == wordModeIndex) || !enabled(f.convert) || !enabled(f.rows[0].change) || !enabled(f.rows[1].change) || enabled(f.rows[2].field) || enabled(f.rows[3].change) || enabled(f.group) || enabled(f.ocr) {
+			if i == excelModeIndex || i == wordModeIndex || i == odtModeIndex || i == odsModeIndex || i == pptxModeIndex || i == pngModeIndex || i == jpegModeIndex {
+				if f.form.PPTX != (i == pptxModeIndex) || f.form.Image != f.modes[i].image {
+					t.Fatal(i)
+				}
+				if f.form.Excel != (i == excelModeIndex || i == odsModeIndex) || f.form.Word != (i == wordModeIndex || i == odtModeIndex) || f.form.ODF != (i == odtModeIndex || i == odsModeIndex) || !enabled(f.convert) || !enabled(f.rows[0].change) || !enabled(f.rows[1].change) || enabled(f.rows[2].field) || enabled(f.rows[3].change) || enabled(f.group) || enabled(f.ocr) {
 					t.Fatal("contrôles Excel ou Word")
 				}
 				continue
@@ -343,7 +346,7 @@ func TestNativeInertModeDoesNotInspectOrCommit(t *testing.T) {
 	called := 0
 	f := &formWindow{form: cli.Form{In: `C:\Source`, Out: `C:\PDF`}, check: func(cli.Form) (string, bool) { called++; return "prêt", true }, modes: nativeModes(conversion.Snapshot()), modeIndex: 1, allowed: true}
 	f.rows[0].dir = &f.form.In
-	for _, i := range []int{1, 2, 3, 4, 7, -1, 999} {
+	for _, i := range []int{1, 4, 7, -1, 999} {
 		f.modeIndex = i
 		line, ok := f.evaluateForm()
 		if ok || !strings.Contains(line, "indisponible") {

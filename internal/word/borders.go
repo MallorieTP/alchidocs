@@ -16,7 +16,8 @@ type border struct {
 	band        *lecture.Shape
 	pieces      []piece
 	conflict    bool
-	size, color int // huitièmes de point, -1 à l'intérieur d'une fusion
+	width       float64 // points avant arrondi
+	size, color int     // huitièmes de point, -1 à l'intérieur d'une fusion
 }
 
 type piece struct {
@@ -83,7 +84,7 @@ func gridIndex(axis []float64, v, tolerance float64) int {
 
 // Un côté de case fusionnée n'accepte qu'une encre. En cas de conflit,
 // conserver les dessins de la grille entière dans leur ordre d'origine.
-func (t tableLayout) uniformBorders() bool {
+func (t tableLayout) uniformBorders(odt bool) bool {
 	for y, row := range t.paint {
 		for x, c := range row {
 			if x+1 < len(row) && !c.top.covered(t.grid.X[x], t.grid.X[x+1]) || y+1 < len(t.paint) && !c.left.covered(t.grid.Y[y], t.grid.Y[y+1]) {
@@ -92,6 +93,19 @@ func (t tableLayout) uniformBorders() bool {
 		}
 	}
 	for _, m := range t.grid.Merges {
+		// L'ODT décrit chaque côté une seule fois. Le DOCX garde une
+		// bordure par rangée, sauf si l'arrondi efface la différence.
+		for _, x := range []int{m.Col, m.Col + m.Cols} {
+			for y := m.Row + 1; y < m.Row+m.Rows; y++ {
+				a, b := t.paint[y-1][x].left, t.paint[y][x].left
+				if odt && (a.color != b.color || a.size != b.size) {
+					return false
+				}
+				if (odt || a.size == b.size) && math.Abs(a.width-b.width) > 1e-5 {
+					return false
+				}
+			}
+		}
 		for _, y := range []int{m.Row, m.Row + m.Rows} {
 			for x := m.Col + 1; x < m.Col+m.Cols; x++ {
 				a, b := t.paint[y][x].top, t.paint[y][m.Col].top
@@ -209,7 +223,7 @@ func (p *page) tableShape(t tableLayout, s lecture.Shape, later []int) bool {
 	for k := first; k < last; k++ {
 		b := edge(k)
 		if b.size == 0 {
-			*b = border{size: round(8 * s.Width), color: s.Color, band: band}
+			*b = border{width: s.Width, size: round(8 * s.Width), color: s.Color, band: band}
 			if lo > cross[k]+1e-5 || hi < cross[k+1]-1e-5 {
 				b.pieces = []piece{{lo, hi, s.Width, s.Color}}
 			}
@@ -221,11 +235,13 @@ func (p *page) tableShape(t tableLayout, s lecture.Shape, later []int) bool {
 			close := func(x, y float64) bool { return math.Abs(x-y) < 1e-5 }
 			if vertical && close(a.Y, c.Y) && close(a.EndY, c.EndY) && (close(a.X, c.End) || close(a.End, c.X)) {
 				b.conflict = b.color != s.Color || !close(a.End-a.X, s.Width)
-				b.size = round(8 * (a.End - a.X + s.Width))
+				b.width = a.End - a.X + s.Width
+				b.size = round(8 * b.width)
 				b.band = nil
 			} else if !vertical && close(a.X, c.X) && close(a.End, c.End) && (close(a.Y, c.EndY) || close(a.EndY, c.Y)) {
 				b.conflict = b.color != s.Color || !close(a.Y-a.EndY, s.Width)
-				b.size = round(8 * (a.Y - a.EndY + s.Width))
+				b.width = a.Y - a.EndY + s.Width
+				b.size = round(8 * b.width)
 				b.band = nil
 			}
 		}

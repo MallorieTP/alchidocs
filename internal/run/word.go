@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,64 +102,123 @@ func hasGrid(ctx context.Context, path string, released chan<- struct{}) (detect
 
 var makeWord = word.Convert
 
-func (f *PDFFile) convertWord(ctx, limited context.Context, e Entry, out string, pdf []byte, pages []int) {
-	r, err := makeWord(limited, pdf, word.Options{Pages: pages})
+func (f *PDFFile) convertWord(ctx, limited context.Context, e Entry, out string, pdf []byte, o PDFOptions) {
+	pages, odt := o.Pages, o.ODF
+	convert, kind, ext, dest := makeWord, "Word", ".docx", &f.DOCX
+	if o.PPTX {
+		convert, kind, ext, dest = word.ConvertPPTX, "PowerPoint", ".pptx", &f.PPTX
+	} else if odt {
+		convert, kind, ext, dest = word.ConvertODT, "ODT", ".odt", &f.ODT
+	}
+	r, err := convert(limited, pdf, word.Options{Pages: pages})
 	f.Pages = r.Pages
-	scans := map[int]bool{}
 	f.Issues = make([]tableau.Issue, 0, len(r.Issues))
 	for _, issue := range r.Issues {
-		if issue.Reason == pdfread.Scan {
-			scans[issue.Page] = true
+		if issue.Reason == pdfread.Scan && o.PPTX {
+			issue.Reason = "page scannée : texte non lu"
 		}
 		f.Issues = append(f.Issues, tableau.Issue(issue))
 	}
-	const failure = "création du document Word impossible"
+	failure := "création du document " + kind + " impossible"
 	if f.readFailed(ctx, limited, err, failure) {
 		return
 	}
 	if len(pages) > 0 && r.Pages != len(pages) {
-		f.refuse("nombre de pages Word différent de la sélection")
+		f.refuse("nombre de pages " + kind + " différent de la sélection")
 		return
 	}
-	empty, err := emptySections(limited, r.DOCX, r.Pages)
+	data := r.DOCX
+	var empty []int
+	if o.PPTX {
+		data = r.PPTX
+		empty, err = emptySlides(limited, data, r.Pages)
+	} else {
+		if odt {
+			data = r.ODT
+		}
+		empty, err = emptySections(limited, data, r.Pages, odt)
+	}
 	if f.readFailed(ctx, limited, err, failure) {
 		return
 	}
+	empty = append(empty, r.BackgroundOnly...)
+	slices.Sort(empty)
+	empty = slices.Compact(empty)
 	for _, n := range empty {
 		if len(pages) > 0 {
 			n = pages[n-1]
 		}
-		if !scans[n] {
-			f.Issues = append(f.Issues, tableau.Issue{Page: n, Reason: "page sans texte repris"})
+		reason := "page vide, sans texte repris ni dessin"
+		if o.PPTX {
+			reason = "diapositive vide, aucun élément repris"
 		}
+		f.Issues = append(f.Issues, tableau.Issue{Page: n, Reason: reason})
 	}
-	if r.Lines == 0 || len(empty) == r.Pages {
-		f.refuse("aucun texte repris, les scans ne sont pas lus")
+	if len(empty) == r.Pages {
+		f.refuse("aucune page reprise")
 		return
 	}
-	f.DOCX = f.publish(ctx, e, out, pdf, r.DOCX, ".docx", "document Word non écrit")
-	if f.DOCX != "" {
+	if o.PPTX {
+		*dest = f.publish(ctx, e, out, pdf, data, ext, "présentation non écrite")
+		if *dest != "" {
+			f.Slides, f.Lines = r.Pages, r.Lines
+		}
+		return
+	}
+	*dest = f.publish(ctx, e, out, pdf, data, ext, "document "+kind+" non écrit")
+	if *dest != "" {
 		f.Lines = r.Lines
 	}
 }
 
-// Le moteur donne un total de lignes. Vérifier le texte réellement écrit
-// dans chaque section (une par page), y compris dans les cellules.
-func emptySections(ctx context.Context, data []byte, pages int) ([]int, error) {
+// Une diapositive vide garde sa place. Une pièce manquante invalide le fichier.
+func emptySlides(ctx context.Context, data []byte, count int) ([]int, error) {
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || count < 1 {
+		return nil, errors.New("présentation invalide")
+	}
+	var empty []int
+	for i := 1; i <= count; i++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		slide, err := z.Open(fmt.Sprintf("ppt/slides/slide%d.xml", i))
+		if err != nil {
+			return nil, err
+		}
+		b, err := io.ReadAll(slide)
+		slide.Close()
+		if err != nil || !bytes.Contains(b, []byte("</p:spTree>")) {
+			return nil, errors.New("diapositive incomplète")
+		}
+		if !bytes.Contains(b, []byte("<p:pic>")) && !bytes.Contains(b, []byte("<p:sp>")) && !bytes.Contains(b, []byte("<p:graphicFrame>")) {
+			empty = append(empty, i)
+		}
+	}
+	return empty, nil
+}
+
+// Vérifier le contenu effectivement écrit, y compris les dessins et les cellules.
+func emptySections(ctx context.Context, data []byte, pages int, odt bool) ([]int, error) {
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, err
 	}
-	doc, err := z.Open("word/document.xml")
+	name, ns, tag := "word/document.xml", "http://schemas.openxmlformats.org/wordprocessingml/2006/main", "t"
+	if odt {
+		name, ns, tag = "content.xml", "urn:oasis:names:tc:opendocument:xmlns:text:1.0", "span"
+	}
+	doc, err := z.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	defer doc.Close()
 	d := xml.NewDecoder(doc)
 	var empty []int
-	const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
 	n := 0
-	text := false
+	textDepth := 0
+	content := false
 	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -169,28 +230,64 @@ func emptySections(ctx context.Context, data []byte, pages int) ([]int, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Un lien tourné peut contenir tout le texte d'un span ODT.
+		switch v := token.(type) {
+		case xml.CharData:
+			if textDepth > 0 && !content && len(bytes.TrimSpace(v)) > 0 {
+				content = true
+			}
+		case xml.EndElement:
+			if v.Name.Space == ns && v.Name.Local == tag {
+				textDepth--
+			}
+		}
 		start, ok := token.(xml.StartElement)
-		if !ok || start.Name.Space != ns {
+		if !ok {
+			continue
+		}
+		if !odt && start.Name.Space == ns && start.Name.Local == "drawing" {
+			content = true
+		}
+		if odt && start.Name.Space == "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" {
+			switch start.Name.Local {
+			case "image", "line", "rect", "path":
+				content = true
+			}
+		}
+		if start.Name.Space != ns {
 			continue
 		}
 		switch start.Name.Local {
-		case "t":
-			if !text {
-				var s string
-				if err := d.DecodeElement(&s, &start); err != nil {
-					return nil, err
+		case "p":
+			// Dans l'ODT, l'ancre marque le début de page, avant les dessins et les cadres.
+			if odt {
+				for _, a := range start.Attr {
+					if a.Name.Space == ns && a.Name.Local == "style-name" && strings.HasPrefix(a.Value, "Page") {
+						if n > 0 && !content {
+							empty = append(empty, n)
+						}
+						n++
+						if a.Value != fmt.Sprintf("Page%d", n) {
+							return nil, errors.New("pages ODT incohérentes")
+						}
+						content = false
+					}
 				}
-				text = strings.TrimSpace(s) != ""
 			}
+		case tag:
+			textDepth++
 		case "sectPr":
 			n++
-			if !text {
+			if !content {
 				empty = append(empty, n)
 			}
-			text = false
+			content = false
 		}
 	}
-	if n != pages || n == 0 || text {
+	if odt && !content {
+		empty = append(empty, n)
+	}
+	if n != pages || n == 0 || !odt && content {
 		return nil, errors.New("sections Word incohérentes")
 	}
 	return empty, nil

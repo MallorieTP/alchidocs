@@ -5,7 +5,7 @@
 Sur Windows 64 bits, le second programme ajoute uniquement les fichiers `.docx` et `.docm`. La diffusion reste suspendue. Utilisez des exemples fictifs et comparez toutes les pages avant de conclure à la fidélité du rendu.
 Consultez les [mesures du rendu Word](../scripts/banc-rendu/README.md) pour comparer les pages et les positions du texte.
 
-**Pourquoi exclure Excel et PowerPoint ?** Un classeur peut perdre des cellules ou des pages (B1), révéler des chiffres masqués par la mise en forme (B5) ou perdre des dessins et des données de graphique sans signal complet (B6). Un tableau PowerPoint trop large peut disparaître alors que la diapositive reste présente (B7). Le signal testé précédemment a aussi refusé six classeurs ordinaires selon le pilote. Exportez ces documents en PDF depuis leur application.
+**Pourquoi exclure Excel et PowerPoint ?** Un classeur peut perdre des cellules ou des pages, révéler des chiffres masqués par la mise en forme ou perdre des dessins et des données de graphique sans signal complet. Un tableau PowerPoint trop large peut disparaître alors que la diapositive reste présente. Le signal testé précédemment a aussi refusé six classeurs ordinaires selon le pilote. Exportez ces documents en PDF depuis leur application.
 
 En mode mixte, le programme refuse `.xlsx`, `.xlsm`, `.pptx`, `.pptm`, `.doc`, `.xls` et `.ppt` avant de lire leur contenu pour la conversion. Il indique le motif dans le bilan. Pour un ancien fichier Word, enregistrez une version DOCX ou exportez un PDF.
 
@@ -174,7 +174,7 @@ Pour vérifier aussi la conservation des anciens paquets, lancez `pwsh -NoProfil
 
 Depuis la racine, les essais Go du programme de base ne descendent pas dans ce deuxième module. Pour rejouer uniquement les mesures Windows, lancez `go -C bureau test -count=1 -p 1 -tags "noasm purego" -run "^TestPicsParent$" -v .`. Chaque processus mesuré est neuf et plafonné à 4 Gio. Le générateur des entrées reste dans le processus de test. Les relevés incluent la lecture et les données de travail du processus mesuré.
 
-Pics de la **treizième passe**, mesurés le 31 décembre 2026 sous Windows 64 bits, avec Go 1.27.5 et les étiquettes `noasm purego`. Les valeurs comprennent le processus de test qui effectue le contrôle, sans le moteur de rendu.
+Pics mesurés le 31 décembre 2026 sous Windows 64 bits, avec Go 1.27.5 et les étiquettes `noasm purego`. Les valeurs comprennent le processus de test qui effectue le contrôle, sans le moteur de rendu.
 
 | Contrôle isolé | Entrée fictive | Pic résident | Pic engagé |
 |---|---|---:|---:|

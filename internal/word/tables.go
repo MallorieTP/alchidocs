@@ -20,7 +20,7 @@ func (p *page) tables(chars []glyph, grids []tableau.Grid) ([]tableLayout, []gly
 	cursor := p.cursor
 	for _, g := range grids {
 		top, bottom := g.Y[0], g.Y[len(g.Y)-1]
-		if tw(top) < cursor+20 || bottom > p.Height-3 {
+		if p.pptx == nil && (tw(top) < cursor+20 || bottom > p.Height-3) {
 			continue
 		}
 		cells := map[int][]glyph{}
@@ -60,12 +60,20 @@ func (p *page) content(tables []tableLayout, chars []glyph) {
 		top := t.grid.Y[0]
 		p.scripts(t.before)
 		p.text(rows(t.before), top)
+		if p.pptx != nil {
+			p.slideTable(t)
+			continue
+		}
 		// Un paragraphe d'écart place le bord supérieur de la grille.
 		gap := tw(top) - p.cursor
 		if gap < 1 {
 			panic(ErrTooBig)
 		}
-		p.print(`<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="%d" w:lineRule="exact"/>%s</w:pPr></w:p>`, gap, tiny)
+		if p.odt != nil {
+			p.odtGap(gap)
+		} else {
+			p.print(`<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="%d" w:lineRule="exact"/>%s</w:pPr></w:p>`, gap, tiny)
+		}
 
 		p.table(t)
 		p.cursor = tw(t.grid.Y[len(t.grid.Y)-1])
@@ -86,6 +94,9 @@ func (p *page) cellRows(g tableau.Grid, cells map[int][]glyph) map[int][][]glyph
 		space := tw(g.Y[y+max(1, span[id])]) - tw(g.Y[y])
 		p.scripts(chars)
 		out[id] = rows(chars)
+		if p.pptx != nil && !p.fitsSlideCell(out[id], g.Y[y], g.Y[y+max(1, span[id])]) {
+			return nil
+		}
 		top := tw(g.Y[y])
 		for _, row := range out[id] {
 			height, minimum := 0, 0
@@ -136,16 +147,20 @@ func (p *page) table(t tableLayout) {
 	lastNumber := p.number
 	half := t.halfBorders()
 	cols := len(g.X) - 1
-	p.print(`<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/><w:tblInd w:w="%d" w:type="dxa"/><w:tblBorders>`, tw(g.X[cols])-tw(g.X[0]), tw(g.X[0]))
-	// Seules les cases dont on connaît l'encre portent une bordure.
-	for _, name := range []string{"top", "left", "bottom", "right", "insideH", "insideV"} {
-		p.print(`<w:%s w:val="nil"/>`, name)
+	if p.odt != nil {
+		p.odtTable(g)
+	} else {
+		p.print(`<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/><w:tblInd w:w="%d" w:type="dxa"/><w:tblBorders>`, tw(g.X[cols])-tw(g.X[0]), tw(g.X[0]))
+		// Seules les cases dont on connaît l'encre portent une bordure.
+		for _, name := range []string{"top", "left", "bottom", "right", "insideH", "insideV"} {
+			p.print(`<w:%s w:val="nil"/>`, name)
+		}
+		p.body.WriteString(`</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>`)
+		for i := range cols {
+			p.print(`<w:gridCol w:w="%d"/>`, tw(g.X[i+1])-tw(g.X[i]))
+		}
+		p.body.WriteString("</w:tblGrid>")
 	}
-	p.body.WriteString(`</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>`)
-	for i := range cols {
-		p.print(`<w:gridCol w:w="%d"/>`, tw(g.X[i+1])-tw(g.X[i]))
-	}
-	p.body.WriteString("</w:tblGrid>")
 	merges := map[int]tableau.Merge{}
 	for _, m := range g.Merges {
 		for y := m.Row; y < m.Row+m.Rows; y++ {
@@ -161,26 +176,43 @@ func (p *page) table(t tableLayout) {
 		if y+1 == len(g.Y)-1 {
 			height -= half[y+1]
 		}
-		p.print(`<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="%d" w:hRule="exact"/></w:trPr>`, max(1, height))
+		if p.odt != nil {
+			p.odtRow(tw(g.Y[y+1]) - tw(g.Y[y]))
+		} else {
+			p.print(`<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="%d" w:hRule="exact"/></w:trPr>`, max(1, height))
+		}
 		for x := 0; x < cols; {
 			id := y*cols + x
 			m := merges[id]
 			next := x + max(1, m.Cols)
-			p.print(`<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>`, tw(g.X[next])-tw(g.X[x]))
-			if m.Cols > 1 {
-				p.print(`<w:gridSpan w:val="%d"/>`, m.Cols)
-			}
-			if m.Rows > 1 {
-				val := "continue"
-				if m.Row == y {
-					val = "restart"
+			if p.odt != nil {
+				if m.Row < y && m.Rows > 1 {
+					p.covered(next - x)
+					x = next
+					continue
 				}
-				p.print(`<w:vMerge w:val="%s"/>`, val)
+				p.odtCell(t.paint, x, next, y, max(1, m.Rows))
+			} else {
+				p.print(`<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>`, tw(g.X[next])-tw(g.X[x]))
+				if m.Cols > 1 {
+					p.print(`<w:gridSpan w:val="%d"/>`, m.Cols)
+				}
+				if m.Rows > 1 {
+					val := "continue"
+					if m.Row == y {
+						val = "restart"
+					}
+					p.print(`<w:vMerge w:val="%s"/>`, val)
+				}
+				p.cellPaint(t.paint, x, next, y)
+				p.body.WriteString("<w:noWrap/></w:tcPr>")
 			}
-			p.cellPaint(t.paint, x, next, y)
-			p.body.WriteString("<w:noWrap/></w:tcPr>")
 			if len(cells[id]) == 0 {
-				p.print(`<w:p><w:pPr><w:spacing w:after="0" w:line="20" w:lineRule="exact"/>%s</w:pPr></w:p>`, tiny)
+				if p.odt != nil {
+					p.odtGap(20)
+				} else {
+					p.print(`<w:p><w:pPr><w:spacing w:after="0" w:line="20" w:lineRule="exact"/>%s</w:pPr></w:p>`, tiny)
+				}
 			} else {
 				p.cursor = tw(g.Y[y]) + half[y]
 				end := y + max(1, m.Rows)
@@ -188,12 +220,25 @@ func (p *page) table(t tableLayout) {
 				lines := p.lines(cells[id], g.X[next]-.6)
 				p.cellLines(lines, g.X[x], g.X[next]-.6, bottom)
 			}
-			p.body.WriteString("</w:tc>")
+			if p.odt != nil {
+				p.body.WriteString("</table:table-cell>")
+				p.covered(next - x - 1)
+			} else {
+				p.body.WriteString("</w:tc>")
+			}
 			x = next
 		}
-		p.body.WriteString("</w:tr>")
+		if p.odt != nil {
+			p.body.WriteString("</table:table-row>")
+		} else {
+			p.body.WriteString("</w:tr>")
+		}
 	}
-	p.body.WriteString("</w:tbl>")
+	if p.odt != nil {
+		p.body.WriteString("</table:table>")
+	} else {
+		p.body.WriteString("</w:tbl>")
+	}
 	p.number = lastNumber
 	p.cellNumbers = nil
 }

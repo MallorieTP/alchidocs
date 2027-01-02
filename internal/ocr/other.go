@@ -2,12 +2,6 @@
 
 package ocr
 
-import (
-	"image"
-	"os/exec"
-)
+import "image"
 
 func native(func(int, func(*image.Gray) Result) Result) (Result, error) { return Result{}, Unavailable }
-func hide(*exec.Cmd)                                                    {}
-
-func supervise() (uint64, error) { return 0, Unavailable }

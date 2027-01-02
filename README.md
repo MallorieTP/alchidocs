@@ -1,6 +1,6 @@
 # Alchidocs
 
-Alchidocs transforme des photos et des scans en PDF sur votre ordinateur, hors connexion. Il reprend aussi le texte d’un PDF dans Word et ses tableaux dans Excel.
+Alchidocs transforme des photos et des scans en PDF sur votre ordinateur, hors connexion. Il reprend aussi le texte d’un PDF en DOCX ou ODT et ses tableaux quadrillés en XLSX ou ODS. Il crée des présentations PowerPoint et, sous Windows, des images PNG ou JPEG.
 Il sert quand des documents arrivent en photo (notes de réunion, fiche d'intervention, plan, courrier) et qu'un logiciel n'accepte que des PDF.
 
 **État au 2 janvier 2027 : logiciel en développement, sans certification.** Cette page dit ce qui a été essayé, comment, et ce qui ne l'a pas été. Voir aussi la [politique de sécurité](SECURITY.md).
@@ -27,13 +27,21 @@ Mesure privée du 31 décembre 2026, non rejouable par un tiers, faite sur un é
 
 Sur les scans, environ neuf références sur dix sont retrouvées. Une recherche qui ne trouve rien ne prouve pas l'absence.
 
-## PDF → Word ou Excel
+## PDF → Word, Excel, ODT, ODS, PowerPoint ou images
 
-Déposez uniquement des PDF. Si le programme reconnaît un tableau quadrillé dans les dix premières pages du premier PDF en deux secondes, il propose Excel. Sinon, il propose Word. Vous pouvez changer ce choix dans la fenêtre. Un dossier ou un dépôt mixte garde le mode images. Les modes Word et Excel ne mémorisent aucun réglage.
+Déposez uniquement des PDF. Si le programme reconnaît un tableau quadrillé dans les dix premières pages du premier PDF en deux secondes, il propose Excel. Sinon, il propose Word. Vous pouvez changer ce choix dans la fenêtre. Un dossier ou un dépôt mixte garde le mode images. Aucun de ces modes ne mémorise vos réglages.
 
-**PDF → Word (modifiable)** crée un fichier `.docx` par PDF contenant du texte. Objectif : même page, même ligne, même texte. Le document utilise Times New Roman. Les signes absents de cette police (☐, →, emoji) prennent une police de symboles de Windows. Les liens internes et les signets ne sont pas repris. La présentation peut changer. Le programme ne lit pas les scans et signale les omissions dans le bilan. Voir les [essais et leurs limites](docs/UTILISATION.md#reprendre-le-texte-dans-word).
+**PDF → Word (modifiable)** crée un fichier `.docx` par PDF dont au moins une page est reprise. Objectif : même page, même ligne, même texte. Le document utilise Times New Roman. Les signes absents de cette police (☐, →, emoji) prennent une police de symboles de Windows. Les liens internes et les signets ne sont pas repris. La présentation peut changer. Le bilan signale les omissions. Voir les [essais et leurs limites](docs/UTILISATION.md#reprendre-le-texte-dans-word).
 
-**PDF → Excel (tableaux)** demande du vrai texte et un quadrillage. Les scans ne conviennent pas. Le mode crée un classeur `.xlsx` par PDF dont au moins un tableau est repris. Les originaux restent en place. **Comparez les chiffres, les lignes et les colonnes au PDF avant usage.** Si l’en-tête du tableau n’est pas répété à chaque page, chaque page donne une feuille. Le 02/01/2027, les essais ont porté sur 18 PDF quadrillés fictifs produits avec LibreOffice, Microsoft Edge et ReportLab, plus six PDF quadrillés produits avec Microsoft Excel. Toutes les cases ont été comparées à la source, sans écart sur ces exemples. Les PDF produits sur Mac n’ont pas été essayés. Voir les [essais et leurs limites](docs/UTILISATION.md#reprendre-un-tableau-dans-excel).
+**PDF → Excel (tableaux)** demande du vrai texte et un quadrillage. Les scans ne conviennent pas. Le mode crée un classeur `.xlsx` par PDF dont au moins un tableau est repris. Les originaux restent en place. **Comparez les chiffres, les lignes et les colonnes au PDF avant usage.** Chaque tableau reconnu donne une feuille. Les parties d’un même tableau sur plusieurs pages sont réunies quand leur première rangée est répétée et que les colonnes concordent. Ce titre répété n’est retiré que si sa police le distingue des données, sinon il reste dans la feuille. Le 02/01/2027, les essais ont porté sur 18 PDF quadrillés fictifs produits avec LibreOffice, Microsoft Edge et ReportLab, plus six PDF quadrillés produits avec Microsoft Excel. Toutes les cases ont été comparées à la source, sans écart sur ces exemples. Les PDF produits sur Mac n’ont pas été essayés. Voir les [essais et leurs limites](docs/UTILISATION.md#reprendre-un-tableau-dans-excel).
+
+Choisissez **PDF → ODT (LibreOffice)** pour modifier le texte ou **PDF → ODS (LibreOffice)** pour les tableaux quadrillés. En ligne de commande, utilisez `--odt` ou `--ods`. Comparez les pages et les cases au PDF. Voir les [essais OpenDocument et leurs limites](docs/UTILISATION.md#choisir-un-format-ouvert-pour-libreoffice).
+
+**PDF → PowerPoint (modifiable)** produit une diapositive par page avec `--pptx`.
+
+En DOCX, ODT et PPTX, un scan repris reste une image. Son texte n’est pas lu. Si le programme ne peut pas reprendre directement un scan sans texte, seul Windows permet de tenter un rendu de la page à 200 ppp. Les plafonds sont de 40 millions de pixels par rendu et de 500 millions de pixels cumulés pour les images du document. Le bilan indique les pages non reprises.
+
+Sous Windows, **PDF → images (PNG)** et **PDF → images (JPEG)** créent une image par page à 150 ppp. Avec `--png` ou `--jpeg`, précisez au besoin `--dpi` et `--pages`. Voir les [exemples et le bilan](docs/UTILISATION.md#créer-une-présentation-ou-des-images).
 
 ## Images → PDF en trois gestes
 
@@ -62,7 +70,7 @@ Quand un fichier n'a pas pu être converti, le bilan le dit, avec la raison :
 - **Les PDF** arrivent dans le dossier « PDF créés ».
 - **Au double-clic, les images converties sont déplacées** dans le dossier « Originaux convertis » (`Traités`). Elles ne sont pas modifiées. Le dossier de départ se vide : c'est normal.
 - **Ce qui ne peut pas être converti est déplacé** dans le dossier « Fichiers en erreur » (`Erreurs`). Ne laissez donc dans le dossier de départ que ce qui est à convertir.
-- **Les PDF déjà reçus restent en place.** Pour en reprendre les tableaux, choisissez le mode Excel.
+- **Les PDF déjà reçus restent en place.** Pour en reprendre les tableaux, choisissez le mode Excel ou ODS.
 - **Pour réunir plusieurs photos en un seul PDF**, donnez-leur le même nom avec un numéro : `Compte rendu 4512.jpg`, `Compte rendu 4512 (2).jpg`, `Compte rendu 4512 (3).jpg`. La case « Regrouper » permet de couper ce regroupement.
 - **Aucun PDF n'est écrasé** : si le nom est pris, le nouveau s'appelle `… (2).pdf`.
 - **En ligne de commande**, sans les options `--done` et `--errors`, les originaux restent où ils sont.
@@ -89,15 +97,15 @@ Le détail, avec les fichiers et les fonctions du code pour chaque point, est da
 | Bibliothèques Windows | Au démarrage, il demande à Windows de ne chercher les DLL que dans le dossier du système, pas dans le sien ni dans le dossier courant. | `cmd/alchidocs/dll_windows.go`. |
 | Ce qu'il écrit | Les dossiers choisis, des fichiers temporaires à côté des PDF et des copies, et ses réglages dans `%LOCALAPPDATA%\Alchidocs\alchidocs.ini`. Un fichier `alchidocs.ini` posé à côté du programme donne des réglages communs. Les images illisibles vont dans `Erreurs`. Les PDF reçus restent en place au double-clic. | Lecture du code ; réglages communs et rangement essayés le 31/12/2026. |
 | Quatre usages, un seul fichier | Double-clic, ligne de commande, serveur pour un assistant (`mcp --root`), surveillance d'un dossier (`--watch`). L'empreinte du fichier ne les distingue pas. | `alchidocs.exe --help`. |
-| Fabrication | Go 1.27.5, sans code C, sans assembleur dans les décodeurs. Les mêmes sources redonnent le même fichier à l'octet près. | Vérifié le 02/01/2027 sur la version 0.5.0 : deux compilations sur le poste de développement, même fichier. Pour la version 0.4.3, les machines Windows et Linux de GitHub ont retrouvé l'empreinte publiée. Le contrôle du dépôt public refait cette comparaison à chaque envoi.|
-| Composants | 19 bibliothèques, toutes en Go, listées avec leur version dans `go.mod`. Aucune faille connue atteinte. | `govulncheck` du 02/01/2027 sur la version 0.5.0 : « No vulnerabilities found ». Un contrôle sans alerte ne garantit pas l'absence de faille. |
-| Essais | 1 493 réussis, 4 ignorés, 0 échec sous Windows 11, y compris les essais qui ouvrent de vraies fenêtres et ceux qui lisent du texte avec le moteur de Windows. Sous Linux, dans un conteneur limité à 4 Go, tous les paquets passent. Sur la forge de développement, une demande de fusion ou un lancement manuel déclenche les essais Linux, les analyses Go pour Linux et Windows et la compilation croisée pour Windows. Sur le dépôt public GitHub, le workflow prévoit des essais Linux et Windows à chaque envoi et pour les demandes de fusion vers main. Dix séances d'essais par fichiers aléatoires de 30 secondes, sur la version 0.2.0 : aucun arrêt du programme. | `go test -count=1 -p 1 -tags "noasm purego" ./...` le 02/01/2027 sur la version 0.5.0, avec `ALCHIDOCS_ESSAI_FENETRES=1`, `ALCHIDOCS_ESSAI_OCR=1` et un second disque NTFS dans `ALCHIDOCS_ESSAI_AUTRE_DISQUE`, sur un poste où le français de Windows est installé. Ces essais couvrent les fenêtres, le moteur français, le diagnostic, le plafond de mémoire et l’arrêt de l’auxiliaire. Sans ces deux variables, les essais correspondants sont ignorés et la liste en est affichée. |
+| Fabrication | Go 1.27.5, sans code C, sans assembleur dans les décodeurs. Les mêmes sources redonnent le même fichier à l'octet près. | Vérifié le 02/01/2027 sur la version 0.6.0 : deux compilations sur le poste de développement, même fichier. Pour la version 0.4.3, les machines Windows et Linux de GitHub ont retrouvé l'empreinte publiée. Le contrôle du dépôt public refait cette comparaison à chaque envoi.|
+| Composants | 19 bibliothèques, toutes en Go, listées avec leur version dans `go.mod`. Aucune faille connue atteinte. | `govulncheck` du 02/01/2027 sur la version 0.6.0 : « No vulnerabilities found ». Un contrôle sans alerte ne garantit pas l'absence de faille. |
+| Essais | 1 606 réussis, 7 ignorés, 0 échec sous Windows 11, y compris les essais qui ouvrent de vraies fenêtres et ceux qui lisent du texte avec le moteur de Windows. Sous Linux, dans un conteneur limité à 4 Go, tous les paquets passent. Sur la forge de développement, une demande de fusion ou un lancement manuel déclenche les essais Linux, les analyses Go pour Linux et Windows et la compilation croisée pour Windows. Sur le dépôt public GitHub, le workflow prévoit des essais Linux et Windows à chaque envoi et pour les demandes de fusion vers main. Dix séances d'essais par fichiers aléatoires de 30 secondes, sur la version 0.2.0 : aucun arrêt du programme. | `go test -count=1 -p 1 -tags "noasm purego" ./...` le 02/01/2027 sur la version 0.6.0, avec `ALCHIDOCS_ESSAI_FENETRES=1`, `ALCHIDOCS_ESSAI_OCR=1` et un second disque NTFS dans `ALCHIDOCS_ESSAI_AUTRE_DISQUE`, sur un poste où le français de Windows est installé. Ces essais couvrent les fenêtres, le moteur français, le diagnostic, le plafond de mémoire et l’arrêt de l’auxiliaire. Sans ces deux variables, les essais correspondants sont ignorés et la liste en est affichée. |
 | Signature | **Le programme n'est pas signé.** Windows peut afficher un avertissement au premier lancement. | Autoriser par empreinte SHA-256 (AppLocker, WDAC), reçue par un autre canal que le fichier. |
 
-Empreinte SHA-256 d'`alchidocs.exe` en version 0.5.0, compilé par `build.ps1` à partir de ces sources :
+Empreinte SHA-256 d'`alchidocs.exe` en version 0.6.0, compilé par `build.ps1` à partir de ces sources :
 
 ```
-47f53cb933b28ea654fc56f943401cdc70bd37267ba55fdec98d0d89a03e2e7a
+729848bf3fa982cdf8242472bf2d35d698c4ac7af9b0d5347b60c23e7908feba
 ```
 
 Un changement du code change cette empreinte : elle est alors mise à jour ici et dans le [journal](CHANGELOG.md).

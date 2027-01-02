@@ -26,12 +26,20 @@ func stockPDF() []byte {
 }
 
 func samplePDF(pages ...string) []byte {
+	return samplePDFBoxes(nil, pages...)
+}
+
+func samplePDFBoxes(boxes map[int]string, pages ...string) []byte {
 	objects := []string{"<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"}
 	var kids strings.Builder
-	for _, body := range pages {
+	for i, body := range pages {
 		n := len(objects) + 1
 		fmt.Fprintf(&kids, "%d 0 R ", n)
-		objects = append(objects, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /Contents %d 0 R >>", n+1), fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(body), body))
+		extra := ""
+		if box := boxes[i+1]; box != "" {
+			extra = " /MediaBox [" + box + "]"
+		}
+		objects = append(objects, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /Contents %d 0 R%s >>", n+1, extra), fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(body), body))
 	}
 	objects[1] = fmt.Sprintf("<< /Type /Pages /Count %d /Kids [%s] /MediaBox [0 0 300 300] /Resources << /Font << /F 3 0 R >> >> >>", len(pages), kids.String())
 	var b bytes.Buffer

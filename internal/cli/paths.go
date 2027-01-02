@@ -46,10 +46,17 @@ func ShortPath(path string, fits func(string) bool) string {
 func RemoteWarnings(f Form) []string {
 	var list []string
 	out := "« PDF »"
-	if f.Excel || f.Word {
+	if f.PDFExport() {
 		out = "« Classeurs »"
-		if f.Word {
+		if f.PPTX {
+			out = "« Présentations »"
+		} else if f.Image != "" {
+			out = "« Images »"
+		} else if f.Word {
 			out = "« Documents Word »"
+			if f.ODF {
+				out = "« Documents ODT »"
+			}
 		}
 		f.Done, f.Errors, f.Report = "", "", ""
 	}

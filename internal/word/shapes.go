@@ -10,6 +10,17 @@ import (
 	"alchidocs/internal/lecture"
 )
 
+// Le fond reste écrit, même quand il est le seul dessin de la page.
+func (p *page) whiteBackgroundOnly() bool {
+	for _, s := range p.Shapes {
+		if s.Path != nil || s.Data != nil || s.Width != 0 || s.Color != 0xffffff ||
+			s.X > 0 || s.Y < p.Height || s.End < p.Width || s.EndY > 0 {
+			return false
+		}
+	}
+	return len(p.Shapes) > 0
+}
+
 // Deux traits opaques consécutifs peuvent partager le même dessin.
 func joinLines(a *lecture.Shape, b lecture.Shape) bool {
 	if a.Path != nil || b.Path != nil || a.Width == 0 || a.Width != b.Width || a.Color != b.Color ||
@@ -39,7 +50,7 @@ func joinLines(a *lecture.Shape, b lecture.Shape) bool {
 	return true
 }
 
-func (p *page) collectShapes(tables []tableLayout) {
+func (p *page) collectShapes(tables []tableLayout, turned []turnedLine) {
 	// Remonter les plans pour savoir ce qui reste visible sur chaque fond.
 	owner := make([]int, len(p.Shapes)) // 0 hors tableau, -1 dessin à conserver
 	var later []int
@@ -63,8 +74,19 @@ func (p *page) collectShapes(tables []tableLayout) {
 		}
 	}
 	for i, t := range tables {
-		if !t.uniformBorders() {
+		if !t.uniformBorders(p.odt != nil || p.pptx != nil) {
 			tables[i].paint = nil
+			continue
+		}
+		// Un fond absorbé dans une case ne pourrait plus couvrir un texte tourné.
+		x, y := t.grid.X, t.grid.Y
+		for _, l := range turned {
+			p.Charge(1, 0)
+			b := p.turnedBox(l)
+			if b.End >= x[0] && b.X <= x[len(x)-1] && p.Height-b.EndY >= y[0] && p.Height-b.Y <= y[len(y)-1] {
+				tables[i].paint = nil
+				break
+			}
 		}
 	}
 	n := len(p.Shapes)
@@ -94,7 +116,7 @@ func (p *page) collectShapes(tables []tableLayout) {
 // Une image peut précéder certains mots et en recouvrir d'autres.
 // Word ne propose que deux plans par rapport au texte.
 func (p *page) shapes(chars []glyph, turned []turnedLine, tables []tableLayout) {
-	p.collectShapes(tables)
+	p.collectShapes(tables, turned)
 	// Un objet de premier plan doit rester sous tout dessin ultérieur
 	// qui le recouvre, même si ce dessin ne touche aucun caractère.
 	var foreground []lecture.Shape
@@ -106,16 +128,11 @@ func (p *page) shapes(chars []glyph, turned []turnedLine, tables []tableLayout) 
 	for _, c := range chars {
 		tallest = max(tallest, .75*c.Height)
 	}
-	for _, s := range p.Shapes {
-		for len(turned) > 0 && turned[0].order < s.Order {
-			p.turn(turned[0])
-			turned = turned[1:]
-		}
+	overlap := func(s lecture.Shape) (behind, front bool) {
 		x, y, u, v := s.X, p.Height-s.Y, s.End, p.Height-s.EndY
 		if math.Abs(s.Width) > 1584 {
 			panic(ErrTooBig)
 		}
-		behind, front := false, false
 		first := sort.Search(len(chars), func(i int) bool { return chars[i].Y >= min(y, v) })
 		for _, c := range chars[first:] {
 			p.Charge(1, 0)
@@ -128,10 +145,28 @@ func (p *page) shapes(chars []glyph, turned []turnedLine, tables []tableLayout) 
 			behind = behind || s.Order < c.Order
 			front = front || s.Order > c.Order
 		}
+		return behind, front
+	}
+	drawTurned := func(l turnedLine) {
+		box := p.turnedBox(l)
+		if behind, _ := overlap(box); behind {
+			p.warn("ordre des superpositions incertain")
+		}
+		foreground = append(foreground, box)
+		p.turn(l)
+	}
+	for _, s := range p.Shapes {
+		for len(turned) > 0 && turned[0].order < s.Order {
+			drawTurned(turned[0])
+			turned = turned[1:]
+		}
+		behind, front := overlap(s)
 		if !front {
 			for _, prior := range foreground {
 				p.Charge(1, 0)
-				if max(s.X, s.End) >= min(prior.X, prior.End) && min(s.X, s.End) <= max(prior.X, prior.End) && max(s.Y, s.EndY) >= min(prior.Y, prior.EndY) && min(s.Y, s.EndY) <= max(prior.Y, prior.EndY) {
+				pad := (s.Width + prior.Width) / 2
+				if max(s.X, s.End)+pad >= min(prior.X, prior.End) && min(s.X, s.End)-pad <= max(prior.X, prior.End) &&
+					max(s.Y, s.EndY)+pad >= min(prior.Y, prior.EndY) && min(s.Y, s.EndY)-pad <= max(prior.Y, prior.EndY) {
 					front = true
 					break
 				}
@@ -144,20 +179,26 @@ func (p *page) shapes(chars []glyph, turned []turnedLine, tables []tableLayout) 
 			p.warn("ordre des superpositions incertain")
 		}
 		p.id++
-		if s.Data != nil {
-			p.picture(s, !front)
+		if p.odt != nil {
+			p.odtShape(s, !front)
 			continue
 		}
-		if s.Path == nil && s.Width > 0 {
+		if s.Data == nil && s.Path == nil && s.Width > 0 {
 			s.Path = []lecture.PathPoint{{Op: 'M', X: s.X, Y: s.Y}, {Op: 'L', X: s.End, Y: s.EndY}}
 			s.X, s.End = min(s.X, s.End), max(s.X, s.End)
 			s.Y, s.EndY = max(s.Y, s.EndY), min(s.Y, s.EndY)
 			s.Stroke = s.Color
 		}
-		p.freeform(s, !front)
+		if p.pptx != nil {
+			p.slideShape(s, front)
+		} else if s.Data != nil {
+			p.picture(s, !front)
+		} else {
+			p.freeform(s, !front)
+		}
 	}
 	for _, l := range turned {
-		p.turn(l)
+		drawTurned(l)
 	}
 }
 
@@ -195,6 +236,11 @@ func (p *page) freeform(s lecture.Shape, behind bool) {
 	cx, cy := max(1, round(12700*(s.End-s.X))), max(1, round(12700*(s.Y-s.EndY)))
 	p.anchor(round(12700*s.X), round(12700*(p.Height-s.Y)), cx, cy, behind, true)
 	p.print(shapeStart+`<a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm>`, cx, cy)
+	p.geometry(s, cx, cy, 12700)
+	p.print("</wps:spPr><wps:bodyPr/>" + shapeEnd)
+}
+
+func (p *page) geometry(s lecture.Shape, cx, cy int, unit float64) {
 	if s.Path == nil {
 		p.print(`<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`)
 	} else {
@@ -213,7 +259,7 @@ func (p *page) freeform(s lecture.Shape, behind bool) {
 			}
 			p.print("<a:%s>", tag)
 			for _, pt := range s.Path[i : i+n] {
-				p.print(`<a:pt x="%d" y="%d"/>`, round(12700*(pt.X-s.X)), round(12700*(s.Y-pt.Y)))
+				p.print(`<a:pt x="%d" y="%d"/>`, round(unit*(pt.X-s.X)), round(unit*(s.Y-pt.Y)))
 			}
 			p.print("</a:%s>", tag)
 			i += n
@@ -221,7 +267,7 @@ func (p *page) freeform(s lecture.Shape, behind bool) {
 		p.print("</a:path></a:pathLst></a:custGeom>")
 	}
 	p.ink(s.Color, s.FillAlpha)
-	p.print(`<a:ln w="%d">`, round(12700*s.Width))
+	p.print(`<a:ln w="%d">`, round(unit*s.Width))
 	p.ink(s.Stroke, s.StrokeAlpha)
-	p.print("</a:ln></wps:spPr><wps:bodyPr/>" + shapeEnd)
+	p.print("</a:ln>")
 }

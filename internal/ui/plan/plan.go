@@ -103,7 +103,7 @@ func allowedOutput(d Direction, m Mode, f string) bool {
 	case Text:
 		return f == "txt"
 	case Editable:
-		return slices.Contains([]string{"docx", "xlsx", "csv"}, f)
+		return slices.Contains([]string{"docx", "xlsx", "odt", "ods", "pptx", "csv"}, f)
 	}
 	return false
 }
@@ -116,7 +116,10 @@ func fidelity(m Mode, output string) string {
 	case Text:
 		return "Texte extrait ou OCR approximatif : relecture nécessaire, mise en page non conservée."
 	case Editable:
-		if output == "xlsx" || output == "csv" {
+		if output == "pptx" {
+			return "Une diapositive par page. Texte modifiable, scans en images sans OCR. Vérifier la mise en page."
+		}
+		if output == "xlsx" || output == "ods" || output == "csv" {
 			return "Tableau explicitement vérifié uniquement ; cellules à contrôler, aucune formule reconstituée. Ne convertit pas un PDF arbitraire en table fiable."
 		}
 		return "Texte reconstruit modifiable, structure et mise en page approximatives ; relecture nécessaire."

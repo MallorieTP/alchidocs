@@ -12,6 +12,7 @@ func stock(a, b, c, d string) string {
 
 func sheetXML(t *testing.T, r Result, n int) string {
 	t.Helper()
+	checkODS(t, r.Tables)
 	data, err := XLSX(r.Tables)
 	if err != nil {
 		t.Fatal(err)
@@ -206,12 +207,12 @@ func TestUnsupportedFontOps(t *testing.T) {
 func TestReports(t *testing.T) {
 	for _, title := range []string{"Pr\\352ts 2024", "Quantit\\351"} {
 		a := one(t, pdf(stock("Section", title, "Lecture", "14"), stock("Section", title, "Jeunesse", "35")))
-		if len(a.Rows) != 3 || a.Rows[2][1].Number != "35" {
+		if len(a.Rows) != 4 || a.Rows[3][1].Number != "35" {
 			t.Fatal(a)
 		}
 	}
 	a := one(t, pdf(stock("R\\351f\\351rence", "Quantit\\351", "102", "14"), stock("R\\351f\\351rence", "Quantit\\351", "103", "35")))
-	if a.Rows[1][0].Kind != Text || a.Rows[2][0].Kind != Text {
+	if a.Rows[1][0].Kind != Text || a.Rows[3][0].Kind != Text {
 		t.Fatal(a)
 	}
 	page := func(item, day, v string) string {
@@ -219,10 +220,11 @@ func TestReports(t *testing.T) {
 			at(15, 70, "\\311v\\350nement") + at(105, 70, "Date") + at(195, 70, "Montant") + at(15, 30, item) + at(105, 30, day) + at(195, 30, v)
 	}
 	r := read(t, pdf(page("123", "01/02/2026", "1,234"), page("004", "03/02/2026", "12.50"), page("456", "05/02/2026", "8")))
-	if len(r.Tables) != 1 || len(r.Issues) != 0 || len(r.Tables[0].Rows) != 4 {
+	if len(r.Tables) != 1 || len(r.Issues) != 0 || len(r.Tables[0].Rows) != 6 {
 		t.Fatal(r)
 	}
-	for _, row := range r.Tables[0].Rows[1:] {
+	for i := 1; i < 6; i += 2 {
+		row := r.Tables[0].Rows[i]
 		if row[0].Kind != Text || row[1].Kind != Date {
 			t.Fatal(row)
 		}

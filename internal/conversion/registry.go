@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 
 	"alchidocs/internal/imgload"
@@ -21,7 +22,7 @@ const (
 	WordFormat    = "Le document utilise Times New Roman. Les signes absents de cette police (☐, →, emoji) prennent une police de symboles de Windows. Les liens internes et les signets ne sont pas repris."
 	WordEvidence  = "Le 02/01/2027, 19 PDF fictifs produits avec Edge, LibreOffice et Microsoft Word ont été convertis en DOCX (57 pages). Microsoft Word pour Windows (version 16.0.14334) a ouvert ces documents sans réparation et les a réenregistrés en PDF. 1 908 lignes sur 1 909 ont gardé la même page, le même rang et le même texte. La dernière est un titre écrit avec une police Type3, remplacé par des □ et signalé dans le bilan. Ces résultats ne valent que pour ces exemples. Les PDF produits sur Mac n’ont pas été essayés."
 	ExcelEvidence = "Le 02/01/2027, les essais ont porté sur 18 PDF quadrillés fictifs produits avec LibreOffice, Microsoft Edge et ReportLab, plus six PDF quadrillés produits avec Microsoft Excel. Toutes les cases ont été comparées à la source, sans écart sur ces exemples. Les PDF produits sur Mac n’ont pas été essayés."
-	ExcelSheets   = "Si l’en-tête du tableau n’est pas répété à chaque page, chaque page donne une feuille."
+	ExcelSheets   = "Chaque tableau reconnu donne une feuille. Les parties d’un même tableau sur plusieurs pages sont réunies quand leur première rangée est répétée et que les colonnes concordent. Ce titre répété n’est retiré que si sa police le distingue des données, sinon il reste dans la feuille."
 )
 
 type State string
@@ -97,17 +98,31 @@ func Snapshot() Catalogue {
 			Limits: "PDF aplati, image par page. Qualification locale synthetique uniquement; host Docker non isole, volume sans quota dur. Aucun flux normal ou professionnel autorise."})
 	}
 	for _, out := range []string{"png", "jpeg"} {
+		if !run.BureauInstalled() {
+			r := Capability{Input: "pdf", Output: out, Mode: "visual", State: Blocked, Engine: "Windows.Data.Pdf", Version: "Windows", Evidence: "Rendu dans l’auxiliaire Windows", Limits: "Windows uniquement. Une image par page, 72 à 600 ppp, 150 par défaut. PDF non chiffré, 128 Mio, 200 pages, 40 millions de pixels par page au maximum."}
+			if runtime.GOOS == "windows" {
+				r.State, r.Operational = Available, true
+				r.EntryPoint = "alchidocs --" + out + " --in <PDF ou dossier> --out <dossier> [--dpi 150]"
+			}
+			routes = append(routes, r)
+			continue
+		}
 		routes = append(routes, Capability{Input: "pdf", Output: out, Mode: "visual", State: Blocked,
 			Engine: "Poppler via worker Docker epingle", Version: "non distribue", Evidence: "Moteur externe non fourni", Limits: "Rendu raster seulement. PDF 16 Mio, 20 pages, 1800 px, 120 s. Hote Docker non isole, volume sans quota dur. Documents fictifs de confiance uniquement.", EntryPoint: ""})
 	}
 	routes = append(routes, Capability{Input: "pdf", Output: "txt", Mode: "text", State: Blocked,
 		Engine: "Poppler + Tesseract via worker Docker epingle", Version: "non distribue", Evidence: "Moteur externe non fourni", Limits: "OCR approximatif; texte par page/agrege, pas de structure ni chiffres certifies. Hote Docker non isole, volume sans quota dur.", EntryPoint: ""})
-	routes = append(routes, Capability{Input: "pdf", Output: "pptx", Mode: "visual", State: Blocked, Engine: "Reconstruction de pages raster", Version: "public-source-preview", EntryPoint: "alchidocs-reconstruction (laboratoire distinct)", Evidence: "Reconstruction sur manifestes raster de PDF fictifs", Limits: "Une image par page, visuel non editable; provenance et integrite a verifier. Pas de conversion directe de PDF non fiable."})
+	const scans = "Scans conservés en images, texte non lu. Secours à 200 ppp sous Windows uniquement. Plafonds de 40 millions de pixels par rendu et 500 millions de pixels cumulés par document."
+	if !run.BureauInstalled() {
+		routes = append(routes, Capability{Input: "pdf", Output: "pptx", Mode: "editable", State: Available, Operational: true, Engine: "word", Version: "public-source-preview", EntryPoint: "alchidocs --pptx --in <PDF ou dossier> --out <dossier>", Evidence: "Reconstruction des diapositives à partir du PDF", Limits: "Une diapositive par page. " + scans + " Vérifier la mise en page. PDF non chiffré, 128 Mio et 200 pages au maximum."})
+	} else {
+		routes = append(routes, Capability{Input: "pdf", Output: "pptx", Mode: "visual", State: Blocked, Engine: "Reconstruction de pages raster", Version: "public-source-preview", EntryPoint: "alchidocs-reconstruction (laboratoire distinct)", Evidence: "Reconstruction sur manifestes raster de PDF fictifs", Limits: "Une image par page, visuel non editable; provenance et integrite a verifier. Pas de conversion directe de PDF non fiable."})
+	}
 	if !run.BureauInstalled() {
 		routes = append(routes, Capability{Input: "pdf", Output: "docx", Mode: "editable", State: Available, Operational: true,
 			Engine: "word", Version: "public-source-preview", EntryPoint: "alchidocs --word --in <PDF ou dossier> --out <dossier>",
 			Evidence: WordEvidence,
-			Limits:   WordObjective + " " + WordFormat + " Pas de copie graphique exacte ni d’OCR. Scans non lus, aucun document sans texte. Consulter les omissions du bilan. PDF non chiffré, 128 Mio et 200 pages au plus, refus possible selon la complexité."})
+			Limits:   WordObjective + " " + WordFormat + " Pas de copie graphique exacte ni d’OCR. " + scans + " Consulter les omissions du bilan. PDF non chiffré, 128 Mio et 200 pages au plus, refus possible selon la complexité."})
 	} else {
 		routes = append(routes, Capability{Input: "pdf", Output: "docx", Mode: "editable", State: Blocked, Engine: "Reconstruction de texte OCR", Version: "public-source-preview", EntryPoint: "alchidocs-reconstruction (laboratoire distinct)", Evidence: "DOCX sur manifeste OCR de PDF fictif", Limits: "Texte editable reconstruit, pas de restitution exacte de mise en page, styles, signatures ou tableaux. Relecture humaine indispensable. Pas de conversion directe de PDF non fiable."})
 	}
@@ -122,7 +137,27 @@ func Snapshot() Catalogue {
 		routes = append(routes, Capability{Input: "pdf", Output: out, Mode: "editable", State: Blocked, Engine: "Reconstruction de tableaux attestes", Version: "public-source-preview", EntryPoint: "alchidocs-reconstruction (laboratoire distinct)", Evidence: "Tableaux fictifs attestes, fichiers ouverts et controles", Limits: "Uniquement tables et cellules provenant d'une verification humaine de la version exacte, aucune inference OCR de chiffre, formule ou table. Une attestation fournie par le client ne suffit pas."})
 	}
 	routes = append(routes, Capability{Input: "pdf", Output: "tables-candidates", Mode: "text", State: Blocked, Engine: "Extraction native de candidats, worker Docker", Version: "non distribue", Evidence: "Moteur non fourni; candidats non verifies seulement", Limits: "Couche texte native, aucune OCR de tableau, aucune validation de cellule, aucun export XLSX/CSV. Revue humaine obligatoire.", EntryPoint: ""})
-	c := Catalogue{Schema: Schema, Routes: routes, MaxBatchEntries: 1000, NewRoutesEnabled: true, LaboratoryWorker: "non distribue", LaboratoryEvidence: "Aucun moteur externe fourni dans ce snapshot.", Note: "Catalogue de consultation. PDF vers Word ou Excel en conversion ponctuelle uniquement, hors MCP et surveillance. Les routes de laboratoire restent indisponibles."}
+	if !run.BureauInstalled() {
+		for _, r := range routes {
+			if r.Input != "pdf" || !r.Operational {
+				continue
+			}
+			switch r.Output {
+			case "docx":
+				r.Output = "odt"
+				r.Evidence = "Le 02/01/2027, 19 PDF fictifs (57 pages) ont été convertis en ODT. Dans les rendus de LibreOffice et de Microsoft Word pour Windows, 1 908 lignes sur 1 909 ont gardé la même page, le même rang et le même texte. Le bilan a signalé la ligne en police Type3. Ces résultats ne valent que pour ces exemples."
+			case "xlsx":
+				r.Output = "ods"
+				r.Evidence = "Le 02/01/2027, 24 PDF quadrillés ont été convertis en ODS. Après ouverture dans LibreOffice et Microsoft Excel, toutes les cases correspondaient au PDF. Ces résultats ne valent que pour ces exemples."
+			default:
+				continue
+			}
+			r.EntryPoint = "alchidocs --" + r.Output + " --in <PDF ou dossier> --out <dossier>"
+			r.Limits = "OpenDocument 1.3. " + r.Limits
+			routes = append(routes, r)
+		}
+	}
+	c := Catalogue{Schema: Schema, Routes: routes, MaxBatchEntries: 1000, NewRoutesEnabled: true, LaboratoryWorker: "non distribue", LaboratoryEvidence: "Aucun moteur externe fourni dans ce snapshot.", Note: "Catalogue de consultation. PDF vers Word, Excel, ODT, ODS, PowerPoint ou images (Windows) en conversion ponctuelle uniquement, hors MCP et surveillance. Les routes de laboratoire restent indisponibles."}
 	if run.BureauInstalled() {
 		c.NewRoutesEnabled = run.BureauReady()
 		c.LaboratoryEvidence = "Moteurs externes indisponibles."

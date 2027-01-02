@@ -140,7 +140,7 @@ func (w *Windows) ShowForm(initial cli.Form, check func(cli.Form) (line string, 
 		return initial, false, err
 	}
 	chosen, proceed = f.run()
-	w.pdfExport = (chosen.Excel || chosen.Word) && proceed
+	w.pdfExport = chosen.PDFExport() && proceed
 	return chosen, proceed, nil
 }
 
@@ -295,7 +295,7 @@ func (f *formWindow) end(proceed bool) {
 		return
 	}
 	f.ended, f.proceed = true, proceed && f.allowed && f.activeMode()
-	if !f.form.Excel && !f.form.Word {
+	if !f.form.PDFExport() {
 		checked, _, _ := procSendMessage.Call(uintptr(f.group), bmGetCheck, 0, 0)
 		f.form.Group = checked == bstChecked
 		checked, _, _ = procSendMessage.Call(uintptr(f.ocr), bmGetCheck, 0, 0)
@@ -351,7 +351,27 @@ func (f *formWindow) legacySelected() bool { return nativeLegacyAllowed(f.modes,
 func (f *formWindow) activeMode() bool {
 	i := f.readMode()
 	m := nativeModeAt(f.modes, i)
-	return i == f.modeIndex && (nativeLegacyAllowed(f.modes, i) || i == excelModeIndex && m.excel || i == wordModeIndex && m.word)
+	if i != f.modeIndex {
+		return false
+	}
+	switch i {
+	case pptxModeIndex:
+		return m.pptx
+	case pngModeIndex:
+		return m.image == "png"
+	case jpegModeIndex:
+		return m.image == "jpeg"
+	case excelModeIndex:
+		return m.excel && !m.odf
+	case wordModeIndex:
+		return m.word && !m.odf
+	case odtModeIndex:
+		return m.word && m.odf
+	case odsModeIndex:
+		return m.excel && m.odf
+	default:
+		return nativeLegacyAllowed(f.modes, i)
+	}
 }
 
 func (f *formWindow) canChange(r *formRow) bool {
@@ -363,13 +383,15 @@ func (f *formWindow) canChange(r *formRow) bool {
 
 // evaluateForm never scans the historical folder in a new direction.
 func (f *formWindow) evaluateForm() (line string, ok bool) {
-	f.form.Excel, f.form.Word = false, false
+	f.form.Excel, f.form.Word, f.form.ODF = false, false, false
+	f.form.PPTX, f.form.Image = false, ""
 	f.form.Bureau = false
 	if !f.activeMode() {
 		return "Conversion indisponible pour ce choix. Rien ne sera lu, converti ou déplacé.", false
 	}
-	f.form.Excel = f.modeIndex == excelModeIndex
-	f.form.Word = f.modeIndex == wordModeIndex
+	mode := nativeModeAt(f.modes, f.modeIndex)
+	f.form.Excel, f.form.Word, f.form.ODF = mode.excel, mode.word, mode.odf
+	f.form.PPTX, f.form.Image = mode.pptx, mode.image
 	f.form.Bureau = f.modeIndex == 1 && run.BureauReady()
 	return f.check(f.form)
 }
@@ -384,7 +406,13 @@ func (f *formWindow) update(initial bool) {
 	mode := nativeModeAt(f.modes, f.modeIndex)
 	setWindowText(f.modeNote, mode.note)
 	out := &f.rows[1]
-	if mode.word {
+	if mode.pptx {
+		out.label, out.button, out.prompt = "Présentations créées :", "Changer le dossier des présentations…", "Dossier où créer les présentations :"
+	} else if mode.image != "" {
+		out.label, out.button, out.prompt = "Images créées :", "Changer le dossier des images…", "Dossier où créer les images :"
+	} else if mode.word && mode.odf {
+		out.label, out.button, out.prompt = "Documents ODT créés :", "Changer le dossier des documents…", "Dossier où créer les documents ODT :"
+	} else if mode.word {
 		out.label, out.button, out.prompt = "Documents Word créés :", "Changer le dossier des documents…", "Dossier où créer les documents Word :"
 	} else if mode.excel {
 		out.label, out.button, out.prompt = "Classeurs créés :", "Changer le dossier des classeurs…", "Dossier où créer les classeurs :"
@@ -396,7 +424,7 @@ func (f *formWindow) update(initial bool) {
 		setWindowText(out.change, out.button)
 	}
 	for i, r := range f.rows {
-		on := legacy || (mode.excel || mode.word) && i < 2
+		on := legacy || mode.exportPDF() && i < 2
 		enable(r.name, on)
 		enable(r.field, on)
 		enable(r.change, on && !(i == 0 && f.form.Dropped))
@@ -412,7 +440,7 @@ func (f *formWindow) update(initial bool) {
 	setWindowText(f.line, line)
 	enable(f.convert, ok)
 	var list []string
-	if legacy || mode.excel || mode.word {
+	if legacy || mode.exportPDF() {
 		list = cli.RemoteWarnings(f.form)
 	}
 	f.warningText = strings.Join(list, "\n")

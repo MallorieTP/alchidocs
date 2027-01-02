@@ -141,33 +141,57 @@ func value(c Cell) (string, string, error) {
 	return "", "", invalid
 }
 
-func sheet(t Table, s *styles, cells, total *int) (string, error) {
+func dimensions(t Table, cells, total *int) ([]int, error) {
 	rows := len(t.Rows)
 	if rows == 0 || rows > 1048576 || t.Header < 0 || t.Header > rows {
-		return "", invalid
+		return nil, invalid
 	}
 	cols := len(t.Rows[0])
 	if cols < 1 || cols > 16384 || rows > (maxCells-*cells)/cols || len(t.Merges) > rows*cols {
-		return "", ErrTooBig
+		return nil, ErrTooBig
 	}
 	*cells += rows * cols
 	widths := make([]int, cols)
 	for _, row := range t.Rows {
 		if len(row) != cols {
-			return "", invalid
+			return nil, invalid
 		}
 		for j, c := range row {
 			*total += len(c.Text)
 			if *total > 16<<20 {
-				return "", ErrTooBig
+				return nil, ErrTooBig
 			}
 			if !validText(c.Text) || c.Kind == Empty && (c.Text != "" || c.Number != "") {
-				return "", invalid
+				return nil, invalid
 			}
 			for line := range strings.SplitSeq(c.Text, "\n") {
 				widths[j] = max(widths[j], utf8.RuneCountInString(line)+3)
 			}
 		}
+	}
+	if len(t.Merges) > 0 {
+		seen := make([]bool, rows*cols)
+		for _, m := range t.Merges {
+			if m.Row < 0 || m.Col < 0 || m.Rows < 1 || m.Cols < 1 || m.Rows > rows-m.Row || m.Cols > cols-m.Col || m.Rows*m.Cols == 1 {
+				return nil, invalid
+			}
+			for i := m.Row; i < m.Row+m.Rows; i++ {
+				for j := m.Col; j < m.Col+m.Cols; j++ {
+					if seen[i*cols+j] || (i != m.Row || j != m.Col) && t.Rows[i][j].Kind != Empty {
+						return nil, invalid
+					}
+					seen[i*cols+j] = true
+				}
+			}
+		}
+	}
+	return widths, nil
+}
+
+func sheet(t Table, s *styles, cells, total *int) (string, error) {
+	widths, err := dimensions(t, cells, total)
+	if err != nil {
+		return "", err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `<worksheet xmlns="%s"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>`, mainNS)
@@ -207,20 +231,8 @@ func sheet(t Table, s *styles, cells, total *int) (string, error) {
 	}
 	b.WriteString("</sheetData>")
 	if len(t.Merges) > 0 {
-		seen := make([]bool, rows*cols)
 		fmt.Fprintf(&b, `<mergeCells count="%d">`, len(t.Merges))
 		for _, m := range t.Merges {
-			if m.Row < 0 || m.Col < 0 || m.Rows < 1 || m.Cols < 1 || m.Rows > rows-m.Row || m.Cols > cols-m.Col || m.Rows*m.Cols == 1 {
-				return "", invalid
-			}
-			for i := m.Row; i < m.Row+m.Rows; i++ {
-				for j := m.Col; j < m.Col+m.Cols; j++ {
-					if seen[i*cols+j] || (i != m.Row || j != m.Col) && t.Rows[i][j].Kind != Empty {
-						return "", invalid
-					}
-					seen[i*cols+j] = true
-				}
-			}
 			fmt.Fprintf(&b, `<mergeCell ref="%s:%s"/>`, ref(m.Row, m.Col), ref(m.Row+m.Rows-1, m.Col+m.Cols-1))
 		}
 		b.WriteString("</mergeCells>")
@@ -230,13 +242,20 @@ func sheet(t Table, s *styles, cells, total *int) (string, error) {
 	return b.String(), nil
 }
 
-// XLSX produit les feuilles dans l’ordre des tableaux, sans formule ni lien externe.
-func XLSX(tables []Table) ([]byte, error) {
+func checkSheets(tables []Table) error {
 	if len(tables) == 0 {
-		return nil, invalid
+		return invalid
 	}
 	if len(tables) > 4096 {
-		return nil, ErrTooBig
+		return ErrTooBig
+	}
+	return nil
+}
+
+// XLSX produit les feuilles dans l’ordre des tableaux, sans formule ni lien externe.
+func XLSX(tables []Table) ([]byte, error) {
+	if err := checkSheets(tables); err != nil {
+		return nil, err
 	}
 	var data bytes.Buffer
 	z := zip.NewWriter(&data)

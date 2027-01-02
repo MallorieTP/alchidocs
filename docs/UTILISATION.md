@@ -11,6 +11,42 @@ Si vous déposez uniquement des PDF, le programme propose Excel quand il reconna
 
 En cas d’arrêt, le bilan conserve les fichiers déjà créés, les omissions et les sorties à vérifier. Vérifiez les deux chemins indiqués en cas de publication incertaine avant de relancer.
 
+## Créer une présentation ou des images
+
+Choisissez **PDF → PowerPoint (modifiable)** pour obtenir un fichier `.pptx` par PDF. Chaque page sélectionnée devient une diapositive. Vérifiez la mise en page et les lignes de texte. Le bilan signale les scans par l’avertissement « texte non lu ».
+
+En PPTX, DOCX et ODT, les images conservent les quarts de tour et les effets miroir. Sous Windows, pour un scan sans texte en CCITT, JBIG2 ou JPEG 2000, le programme tente de reprendre la page entière en image à 200 ppp. Vérifiez le rendu des scans. Une page sans élément repris reste vide et son numéro figure dans le bilan. Si toutes les pages sélectionnées sont vides, aucun fichier n’est créé.
+
+Sous Windows, **PDF → images (PNG)** et **PDF → images (JPEG)** utilisent 150 ppp dans la fenêtre. La commande accepte un entier de 72 à 600 avec `--dpi`. Pour une seule page, `stock-page-003.png` va directement dans la sortie. Pour plusieurs pages, les images vont dans un nouveau dossier `stock`, puis `stock (2)` si le nom est pris. La numérotation reprend les pages du PDF.
+
+```text
+alchidocs --pptx --in entretien.pdf --out presentations --json
+alchidocs --png --in stock.pdf --out images --pages 3
+alchidocs --jpeg --in bibliotheque.pdf --out images --pages 1,3-5 --dpi 200 --json
+```
+
+`--pages` exige un seul PDF. Sans sélection, toutes les pages sont demandées. Le bilan JSON indique `pptx`, `slides` et `lines` pour une présentation ou `images` pour les chemins confirmés. Si le rendu d’une page échoue, son numéro figure dans `issues` et les autres images restent disponibles. En cas d’interruption, `issues` indique aussi les pages demandées sans image publiée, dès que leurs numéros sont connus. Les originaux restent en place. Ces choix manuels ne mémorisent aucun réglage et ne sont proposés ni en surveillance ni au serveur pour assistant.
+
+## Choisir un format ouvert pour LibreOffice
+
+Choisissez **PDF → ODT (LibreOffice)** pour modifier le texte ou **PDF → ODS (LibreOffice)** pour reprendre les tableaux quadrillés. Seul le texte déjà présent dans le PDF est modifiable en ODT. L’ODS exige du vrai texte. Le dépôt de PDF continue de proposer Word ou Excel.
+
+```text
+alchidocs --odt --in entretien.pdf --out documents --json
+alchidocs --ods --in temperatures.pdf --out classeurs --pages 2-4,7 --json
+```
+
+Un seul format par commande. Les options, limites, alertes et codes de sortie suivent ceux de Word (DOCX) pour le texte et d’Excel (XLSX) pour les tableaux. Le bilan JSON indique le fichier créé dans `odt` ou `ods`. Conversion ponctuelle uniquement, hors surveillance et serveur pour assistant.
+
+Les fichiers sont au format OpenDocument 1.3. Les nombres, pourcentages et dates reconnus sont typés dans le classeur. Les textes restent du texte, même s’ils commencent par `=`. Comparez les valeurs et la position des cases au PDF. Dans le document texte, vérifiez les lignes, les cadres et les sauts de page, sensibles aux polices disponibles et au logiciel de lecture.
+
+**Essais du 02/01/2027**
+
+- 19 PDF fictifs (57 pages) ont été convertis en ODT. Dans les rendus de LibreOffice et de Microsoft Word pour Windows, 1 908 lignes sur 1 909 ont gardé la même page, le même rang et le même texte. Le bilan a signalé la ligne en police Type3.
+- 24 PDF quadrillés ont été convertis en ODS. Après ouverture dans LibreOffice et Microsoft Excel, toutes les cases correspondaient au PDF.
+
+Ces résultats ne valent que pour ces exemples.
+
 ## Reprendre le texte dans Word
 
 Choisissez **PDF → Word (modifiable)** ou lancez cette commande pour un planning d’entretien.
@@ -19,7 +55,7 @@ Choisissez **PDF → Word (modifiable)** ou lancez cette commande pour un planni
 alchidocs --word --in entretien.pdf --out documents --json
 ```
 
-Objectif : même page, même ligne, même texte. Le document utilise Times New Roman. Les signes absents de cette police (☐, →, emoji) prennent une police de symboles de Windows. Les liens internes et les signets ne sont pas repris. La présentation peut donc changer. Le bilan signale les omissions et les pages sans texte repris. Les scans ne sont pas lus. Sans texte repris, aucun document n’est créé. L’original reste en place.
+Objectif : même page, même ligne, même texte. Le document utilise Times New Roman. Les signes absents de cette police (☐, →, emoji) prennent une police de symboles de Windows. Les liens internes et les signets ne sont pas repris. La présentation peut donc changer. Le bilan signale les omissions et les pages sans texte repris. Un scan repris reste une image, même si le document ne contient aucun texte modifiable. L’original reste en place.
 
 Le 02/01/2027, 19 PDF fictifs produits avec Edge, LibreOffice et Microsoft Word ont été convertis en DOCX (57 pages). Microsoft Word pour Windows (version 16.0.14334) a ouvert ces documents sans réparation et les a réenregistrés en PDF. 1 908 lignes sur 1 909 ont gardé la même page, le même rang et le même texte. La dernière est un titre écrit avec une police Type3, remplacé par des □ et signalé dans le bilan. Ces résultats ne valent que pour ces exemples. Les PDF produits sur Mac n’ont pas été essayés.
 
@@ -31,9 +67,16 @@ Choisissez **PDF → Excel (tableaux)** sous Windows. Indiquez un dossier de sor
 alchidocs --excel --in temperatures.pdf --out classeurs --pages 2-4,7 --json
 ```
 
-Le PDF doit contenir du vrai texte et un quadrillage. Un scan ne convient pas. Indiquez le vrai dossier d’entrée, les jonctions sont refusées. La conversion Excel ne mémorise aucun réglage. Vérifiez les valeurs et leur colonne dans le PDF, même si le bilan ne signale aucun refus. Le bilan JSON donne les nombres de tableaux et de lignes par PDF. Les motifs de refus figurent dans `files[].issues`. La page 0 désigne le document entier.
+Le PDF doit contenir du vrai texte et un quadrillage. Un scan ne convient pas. Indiquez le vrai dossier d’entrée, les jonctions sont refusées. La conversion Excel ne mémorise aucun réglage. Vérifiez les valeurs et leur colonne dans le PDF, même si le bilan ne signale aucun refus. Le bilan JSON donne les nombres de tableaux et de lignes par PDF. Les motifs de refus figurent dans `files[].issues`. La page 0 désigne le document entier. Sur une page avec une grille, le bilan signale aussi « tableau sans quadrillage non repris » si au moins trois lignes régulières semblent former des colonnes hors des grilles. Ce repérage peut manquer un tableau ou signaler à tort un texte aligné. Le reste de la page n’est jamais dans le classeur. Le bilan affiché le rappelle, pas le JSON : un programme qui le lit doit en tenir compte.
 
-Si l’en-tête du tableau n’est pas répété à chaque page, chaque page donne une feuille.
+Chaque tableau reconnu donne une feuille. Les parties d’un même tableau sur plusieurs pages sont réunies quand leur première rangée est répétée et que les colonnes concordent. Le programme ne retire le titre répété que si sa police le distingue des données sur toutes les pages réunies. Si d’autres rangées sont aussi en gras, vérifiez les répétitions dans la feuille. L’avis « Rangée répétée retirée, pages 2, 3 » et le champ JSON `files[].repeated_rows_removed` indiquent les pages concernées. Cet avis ne change pas le code de sortie. Vérifiez qu’il s’agit bien d’un titre, surtout dans un planning où un jour de fermeture peut aussi être en gras.
+
+Pour Excel et ODS, vérifiez également ces points.
+
+- Si une page lue mentionne `MM/DD`, même hors du tableau, ou si une date comme `07/15/2026` impose l’ordre mois/jour, les dates ambiguës comme `07/04/2026` restent en texte dans tout le document.
+- Les montants comme « 100,00 EUR » ou « 20,00 € » aident à repérer les totaux alignés sans quadrillage. Ces totaux sont signalés quand ils sont repérés et restent hors du classeur.
+- Un exposant suit sa base avec une espace. Par exemple, « 10² » devient le texte « 10 2 ». Si la position est incertaine, le bilan cite la case et la grille est refusée.
+- « Dessin non repris » signale une fois par page les marques détectées dans les cases, par exemple une coche ou une croix. Une case vide dans le classeur peut donc être cochée dans le PDF. Vérifiez la page entière.
 
 Le 02/01/2027, les essais ont porté sur 18 PDF quadrillés fictifs produits avec LibreOffice, Microsoft Edge et ReportLab, plus six PDF quadrillés produits avec Microsoft Excel. Toutes les cases ont été comparées à la source, sans écart sur ces exemples. Les PDF produits sur Mac n’ont pas été essayés. Les exemples couvrent le stock d’atelier, les relevés de température, le planning d’entretien et les effectifs de bibliothèque, avec aussi des cellules fusionnées et de petits caractères.
 
@@ -53,7 +96,7 @@ if ((Get-FileHash essai-entree/petit.jpg -Algorithm SHA256).Hash -ne $avant) { t
 Get-ChildItem essai-sortie -File
 ```
 
-Linux 64 bits, après compilation locale avec `CGO_ENABLED=0 go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.5.0" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
+Linux 64 bits, après compilation locale avec `CGO_ENABLED=0 go build -buildvcs=false -tags "noasm purego" -trimpath -ldflags "-s -w -buildid= -X alchidocs/internal/cli.Version=0.6.0" -o dist/alchidocs-linux-amd64 ./cmd/alchidocs` :
 
 ```sh
 set -e

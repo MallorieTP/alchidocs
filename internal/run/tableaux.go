@@ -8,18 +8,24 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"alchidocs/internal/plainfile"
+	"alchidocs/internal/rendu"
 	"alchidocs/internal/tableau"
 )
 
 type PDFOptions struct {
 	Dropped   bool
 	Detection <-chan struct{} // fermé dès que la détection a libéré le fichier
+	PPTX      bool
+	Image     string
+	DPI       int
 	Word      bool
+	ODF       bool // ODT pour le texte, ODS pour les tableaux
 	In        []string
 	Out       string
 	Pages     []int
@@ -32,6 +38,11 @@ type PDFResult struct {
 
 type PDFFile struct {
 	PDF    string          `json:"pdf"`
+	ODT    string          `json:"odt,omitempty"`
+	ODS    string          `json:"ods,omitempty"`
+	PPTX   string          `json:"pptx,omitempty"`
+	Slides int             `json:"slides,omitempty"`
+	Images []string        `json:"images,omitempty"`
 	DOCX   string          `json:"docx,omitempty"`
 	Lines  int             `json:"lines,omitempty"`
 	XLSX   string          `json:"xlsx,omitempty"`
@@ -40,11 +51,13 @@ type PDFFile struct {
 	Rows   int             `json:"rows"`
 	Issues []tableau.Issue `json:"issues"`
 	Empty  []int           `json:"pages_without_table,omitempty"` // pages lues, sans tableau
+
+	RepeatedRowsRemoved []int `json:"repeated_rows_removed,omitempty"`
 }
 
 func (r PDFResult) ExitCode() int {
 	for _, f := range r.Files {
-		if f.XLSX == "" && f.DOCX == "" || len(f.Issues) > 0 {
+		if f.PPTX == "" && len(f.Images) == 0 && f.XLSX == "" && f.DOCX == "" && f.ODT == "" && f.ODS == "" || len(f.Issues) > 0 {
 			return 1
 		}
 	}
@@ -157,13 +170,33 @@ func pdfInputs(o *Options, pages []int) ([]Entry, []Skipped, error) {
 	return files, refused, nil
 }
 
+func (o PDFOptions) validate() error {
+	if o.Image != "" {
+		if runtime.GOOS != "windows" {
+			return rendu.ErrUnsupported
+		}
+		if o.Word || o.ODF || o.PPTX || o.Image != "png" && o.Image != "jpeg" || o.DPI != 0 && (o.DPI < 72 || o.DPI > 600) {
+			return rendu.ErrOptions
+		}
+	} else if o.DPI != 0 || o.PPTX && (o.Word || o.ODF) {
+		return errors.New("Options de conversion PDF incompatibles.")
+	}
+	return nil
+}
+
 func PreviewPDF(o PDFOptions) (int, int, error) {
+	if err := o.validate(); err != nil {
+		return 0, 0, err
+	}
 	files, refused, err := pdfInputs(&Options{In: o.In, Out: o.Out, LimitInputs: true, pdfDrop: o.Dropped}, o.Pages)
 	return len(files), len(refused), err
 }
 
 func ExportPDF(ctx context.Context, o PDFOptions) (PDFResult, error) {
 	res := PDFResult{Files: []PDFFile{}}
+	if err := o.validate(); err != nil {
+		return res, err
+	}
 	// Sous Windows, notre propre lecture empêcherait le contrôle de disponibilité.
 	if o.Detection != nil {
 		select {
@@ -249,8 +282,12 @@ func convertPDF(ctx context.Context, e Entry, out string, o PDFOptions) (f PDFFi
 	}
 	limited, cancel := context.WithTimeout(ctx, maxBuild)
 	defer cancel()
-	if o.Word {
-		f.convertWord(ctx, limited, e, out, pdf, o.Pages)
+	if o.Image != "" {
+		f.convertImages(ctx, limited, e, out, pdf, o)
+		return
+	}
+	if o.Word || o.PPTX {
+		f.convertWord(ctx, limited, e, out, pdf, o)
 		return
 	}
 	result, err := extractTables(limited, pdf, tableau.Options{Pages: o.Pages})
@@ -265,7 +302,10 @@ func convertPDF(ctx context.Context, e Entry, out string, o PDFOptions) (f PDFFi
 		}
 		return
 	}
-	f.save(ctx, e, out, pdf, result.Tables)
+	f.save(ctx, e, out, pdf, result.Tables, o.ODF)
+	if f.XLSX != "" || f.ODS != "" {
+		f.RepeatedRowsRemoved = result.RepeatedRowsRemoved
+	}
 	return
 }
 
@@ -291,18 +331,22 @@ func (f *PDFFile) readFailed(ctx, limited context.Context, err error, failure st
 	return true
 }
 
-func (f *PDFFile) save(ctx context.Context, e Entry, out string, pdf []byte, tables []tableau.Table) {
-	data, err := encodeTables(tables)
+func (f *PDFFile) save(ctx context.Context, e Entry, out string, pdf []byte, tables []tableau.Table, odf bool) {
+	encode, ext, dest := encodeTables, ".xlsx", &f.XLSX
+	if odf {
+		encode, ext, dest = tableau.ODS, ".ods", &f.ODS
+	}
+	data, err := encode(tables)
 	if err != nil || len(data) == 0 {
 		f.refuse("création du classeur impossible")
 		return
 	}
-	path := f.publish(ctx, e, out, pdf, data, ".xlsx", "classeur non écrit")
+	path := f.publish(ctx, e, out, pdf, data, ext, "classeur non écrit")
 	if path == "" {
 		return
 	}
 	// Ne compter que les lignes effectivement livrées.
-	f.XLSX = path
+	*dest = path
 	f.Tables = len(tables)
 	for _, t := range tables {
 		f.Rows += len(t.Rows)

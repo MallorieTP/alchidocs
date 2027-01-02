@@ -1,7 +1,10 @@
 package lecture
 
 import (
+	"bytes"
+	"image/png"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
@@ -60,15 +63,33 @@ func (d *document) style(f *face, m types.Dict) {
 	}
 }
 
-func (a *Drawing) picture(img *types.StreamDict, s state, b box) {
+const (
+	maxImagePixels  = 500_000_000
+	ScanDPI         = 200
+	individualLimit = "budget individuel dépassé, image non reprise"
+	imageBudget     = "budget des images épuisé, image non reprise"
+)
+
+func (a *Drawing) picture(img *types.StreamDict, s state, b box, large bool) {
+	if img != nil && large && !a.imagesFull {
+		for _, f := range img.FilterPipeline {
+			switch f.Name {
+			case "CCITTFaxDecode", "CCF", "JBIG2Decode", "JPXDecode":
+				a.NeedsRender = true
+				a.warn("image non reprise")
+				return
+			}
+		}
+	}
 	// Certains producteurs arrondissent la découpe au dixième de point.
 	full := s.cm.rect([]float64{0, 0, 1, 1})
-	if img == nil || s.cm[0] <= 0 || s.cm[3] <= 0 || s.cm[1] != 0 || s.cm[2] != 0 || !a.encloses(s, full) || s.uncertain() || max(b.l-full.l, b.b-full.b, full.r-b.r, full.t-b.t) > .15 {
+	if img == nil || !s.cm.axisAligned() || full.empty() || !a.encloses(s, full) || s.uncertain() || max(b.l-full.l, b.b-full.b, full.r-b.r, full.t-b.t) > .15 {
+		a.NeedsRender = a.NeedsRender || large && !a.imagesFull
 		a.warn("image non reprise")
 		return
 	}
 	if a.imagesFull || a.imageBytes >= 2<<30 {
-		a.warn("budget des images épuisé, image non reprise")
+		a.warn(imageBudget)
 		return
 	}
 	// Le plafond des flux de texte reste indépendant des pixels temporaires.
@@ -81,15 +102,17 @@ func (a *Drawing) picture(img *types.StreamDict, s state, b box) {
 			if v == ErrTooBig {
 				a.check() // ne pas masquer une limite globale
 				if a.imagesFull || a.imageBytes >= 2<<30 {
-					a.warn("budget des images épuisé, image non reprise")
+					a.warn(imageBudget)
 				} else {
-					a.warn("budget individuel dépassé, image non reprise")
+					a.NeedsRender = a.NeedsRender || large
+					a.warn(individualLimit)
 				}
 				return
 			}
 			if v != ErrUnreadable {
 				panic(v)
 			}
+			a.NeedsRender = a.NeedsRender || large
 			a.warn("image non reprise")
 		}
 	}()
@@ -101,6 +124,43 @@ func (a *Drawing) picture(img *types.StreamDict, s state, b box) {
 		panic(ErrTooBig)
 	}
 	a.Shapes = append(a.Shapes, sh)
+}
+
+// Estimer la page visible avant de démarrer le secours. Le PNG reçu est revérifié.
+func (a *Drawing) CanRender(limit int) bool {
+	if !a.NeedsRender || a.Reason != "" || len(a.letters) != 0 {
+		return false
+	}
+	w := math.Round(a.Width * ScanDPI / 72)
+	h := math.Round(a.Height * ScanDPI / 72)
+	if a.imagesFull || a.media >= 128<<20 || a.imageBytes >= 2<<30 || w*h > float64(maxImagePixels-a.pixels) {
+		a.warn(imageBudget)
+		return false
+	}
+	if w < 1 || h < 1 || w > 65535 || h > 65535 || w*h > float64(limit) {
+		a.warn("page trop grande pour le rendu à 200 ppp")
+		return false
+	}
+	return true
+}
+
+// Le rendu contient déjà les autres dessins de la page.
+func (a *Drawing) UseScan(data []byte) {
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || !a.NeedsRender || a.Reason != "" || len(a.letters) != 0 {
+		return
+	}
+	if a.imagesFull || a.media+len(data) > 128<<20 || cfg.Width > (maxImagePixels-a.pixels)/cfg.Height {
+		a.warn(imageBudget)
+		return
+	}
+	a.pixels += cfg.Width * cfg.Height
+	a.media += len(data)
+	a.Shapes = []Shape{{Y: a.Height, End: a.Width, Data: data, Format: "png", Order: 1}}
+	a.Warnings = slices.DeleteFunc(a.Warnings, func(w string) bool {
+		return w == "image non reprise" || w == individualLimit
+	})
+	a.warn("page scannée reprise par rendu à 200 ppp")
 }
 
 // Une police refusée par le tableur ne doit pas faire disparaître les autres lignes.

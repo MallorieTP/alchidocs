@@ -1,4 +1,4 @@
-package ocr
+package auxiliaire
 
 import (
 	"os"

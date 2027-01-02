@@ -152,12 +152,12 @@ func (d *document) raster(img types.StreamDict, keepJPEG bool) raster {
 	filters := img.FilterPipeline
 	jpg := len(filters) > 0 && filters[len(filters)-1].Name == "DCTDecode"
 	large := w > 32000 || h > 32000 || w > 16_000_000/h
-	if large && (!keepJPEG || !jpg || n != 1 && n != 3 || m["Decode"] != nil || w > 65535 || h > 65535 || w > 500_000_000/h) {
+	if large && (!keepJPEG || !jpg || n != 1 && n != 3 || m["Decode"] != nil || w > 65535 || h > 65535 || w > maxImagePixels/h) {
 		panic(ErrTooBig)
 	}
 	// Cinquante pages à 300 ppp tiennent dans ce budget cumulé.
 	d.pixels += w * h
-	if d.pixels > 500_000_000 {
+	if d.pixels > maxImagePixels {
 		d.imagesFull = true
 		panic(ErrTooBig)
 	}
@@ -305,7 +305,8 @@ func (r *raster) pixel(x, y int, ink int) stdcolor.NRGBA {
 }
 
 func (d *document) imageData(img types.StreamDict, s state) ([]byte, string) {
-	direct := img.Dict["Mask"] == nil && img.Dict["SMask"] == nil && s.alpha[0] == 1
+	m := s.cm
+	direct := m[0] > 0 && m[3] > 0 && img.Dict["Mask"] == nil && img.Dict["SMask"] == nil && s.alpha[0] == 1
 	r := d.raster(img, direct)
 	if r.directJPEG {
 		return r.data, "jpg"
@@ -333,7 +334,13 @@ func (d *document) imageData(img types.StreamDict, s state) ([]byte, string) {
 			panic(ErrUnreadable)
 		}
 	}
-	out := image.NewNRGBA(image.Rect(0, 0, r.w, r.h))
+	// Les lignes de pixels descendent, l'axe vertical du PDF monte.
+	swap := m[0] == 0
+	w, h := r.w, r.h
+	if swap {
+		w, h = h, w
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := range r.h {
 		d.check()
 		for x := range r.w {
@@ -347,7 +354,17 @@ func (d *document) imageData(img types.StreamDict, s state) ([]byte, string) {
 				}
 			}
 			c.A = byte(math.Round(float64(c.A) * min(1, s.alpha[0])))
-			out.SetNRGBA(x, y, c)
+			u, v := x, y
+			if swap {
+				u, v = y, x
+			}
+			if m[0] < 0 || m[2] > 0 {
+				u = w - 1 - u
+			}
+			if m[3] < 0 || m[1] > 0 {
+				v = h - 1 - v
+			}
+			out.SetNRGBA(u, v, c)
 		}
 	}
 	var buf bytes.Buffer

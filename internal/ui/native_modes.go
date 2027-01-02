@@ -11,14 +11,23 @@ import (
 )
 
 type nativeMode struct {
-	label, note string
-	legacy      bool
-	excel, word bool
+	label, note            string
+	legacy                 bool
+	excel, word, odf, pptx bool
+	image                  string
 }
 
 const legacyModeIndex = 0
+const pngModeIndex = 2
+const pptxModeIndex = 3
 const excelModeIndex = 5
 const wordModeIndex = excelModeIndex + 1
+const odtModeIndex = wordModeIndex + 2 // après CSV
+const odsModeIndex = odtModeIndex + 1
+
+const jpegModeIndex = odsModeIndex + 1
+
+func (m nativeMode) exportPDF() bool { return m.word || m.excel || m.pptx || m.image != "" }
 
 // Les métadonnées du catalogue seules ne peuvent pas activer un moteur.
 func nativeModes(c conversion.Catalogue) []nativeMode {
@@ -68,9 +77,15 @@ func nativeModes(c conversion.Catalogue) []nativeMode {
 			group{"PDF → Word modifiable", "Reconstruction éditable approximative, mise en page à contrôler.", fromPDF("editable", "docx")},
 			group{"PDF → Excel / CSV modifiable", "Uniquement table vérifiée : cellules à contrôler, aucune formule inventée.", fromPDF("editable", "xlsx", "csv")})
 	} else {
+		const imageNote = "Une image par page à 150 ppp. Texte non modifiable. Originaux laissés en place."
+		groups[pngModeIndex-1] = group{"PDF → images (PNG)", imageNote, fromPDF("visual", "png")}
+		groups[pptxModeIndex-1] = group{"PDF → PowerPoint (modifiable)", "Une diapositive par page. Scans conservés en images, texte non lu. Vérifiez la mise en page.", fromPDF("editable", "pptx")}
 		groups = append(groups, group{"PDF → Excel (tableaux)", cli.ExcelNote, fromPDF("editable", "xlsx")},
 			group{"PDF → Word (modifiable)", cli.WordNote, fromPDF("editable", "docx")},
-			group{"PDF → CSV", "Export CSV non disponible.", fromPDF("editable", "csv")})
+			group{"PDF → CSV", "Export CSV non disponible.", fromPDF("editable", "csv")},
+			group{"PDF → ODT (LibreOffice)", cli.WordNote, fromPDF("editable", "odt")},
+			group{"PDF → ODS (LibreOffice)", cli.ExcelNote, fromPDF("editable", "ods")},
+			group{"PDF → images (JPEG)", imageNote, fromPDF("visual", "jpeg")})
 	}
 	modes := []nativeMode{l}
 	for _, g := range groups {
@@ -85,8 +100,16 @@ func nativeModes(c conversion.Catalogue) []nativeMode {
 			}
 		}
 		i := len(modes)
-		if (i == excelModeIndex || i == wordModeIndex) && !run.BureauInstalled() && c.NewRoutesEnabled && count == 1 && available {
-			modes = append(modes, nativeMode{label: g.label, note: g.note, excel: i == excelModeIndex, word: i == wordModeIndex})
+		excel, word := i == excelModeIndex || i == odsModeIndex, i == wordModeIndex || i == odtModeIndex
+		m := nativeMode{label: g.label, note: g.note, excel: excel, word: word, odf: i == odtModeIndex || i == odsModeIndex, pptx: i == pptxModeIndex}
+		switch i {
+		case pngModeIndex:
+			m.image = "png"
+		case jpegModeIndex:
+			m.image = "jpeg"
+		}
+		if m.exportPDF() && !run.BureauInstalled() && c.NewRoutesEnabled && count == 1 && available {
+			modes = append(modes, m)
 			continue
 		}
 		status := "Aucune capacité recensée dans le catalogue."

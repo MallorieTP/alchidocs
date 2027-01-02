@@ -16,6 +16,8 @@ type Result struct {
 	Issues []Issue
 	Empty  []int // Pages lues sans tableau lors de la conversion intégrale.
 	Pages  int
+
+	RepeatedRowsRemoved []int
 }
 
 type Table struct {
@@ -70,27 +72,38 @@ func Extract(ctx context.Context, pdf []byte, o Options) (out Result, err error)
 	var done []*grid
 	flush := func() {
 		if last != nil {
+			out.RepeatedRowsRemoved = append(out.RepeatedRowsRemoved, last.joinPages()...)
 			done = append(done, last)
 			last = nil
 		}
 	}
 
+	monthFirstSeen := false
 	err = lecture.Read(ctx, pdf, lecture.Options(o), false, func(page int, a *lecture.Drawing, end bool) {
 		out.Pages++
-		grids := tables(a)
+		grids, chars := tables(a)
+		monthFirstSeen = monthFirstSeen || mentionsMonthFirst(chars)
 		empty := true
+		drawingReported := false
 		for _, g := range grids {
+			if (g.hasDrawing || g.reason == lecture.DrawingReason) && !drawingReported {
+				out.Issues = append(out.Issues, Issue{Page: page, Reason: lecture.DrawingReason})
+				drawingReported = true
+			}
 			if g.reason == absent {
 				continue
 			}
 			empty = false
 			if g.reason != "" {
-				out.Issues = append(out.Issues, Issue{Page: page, Reason: g.reason})
+				if g.reason != lecture.DrawingReason {
+					out.Issues = append(out.Issues, Issue{Page: page, Reason: g.reason})
+				}
 				flush()
 				continue
 			}
 			g.FirstPage = page
 			g.LastPage = page
+			monthFirstSeen = monthFirstSeen || hasUSDate(g.Rows)
 			g.columns = classify(ctx, &g.Table)
 			// Avec plusieurs grilles sur une page, la suite est ambiguë.
 			if len(grids) != 1 {
@@ -103,6 +116,10 @@ func Extract(ctx context.Context, pdf []byte, o Options) (out Result, err error)
 		}
 		if empty {
 			flush()
+		}
+		if unruled(grids, chars) {
+			out.Issues = append(out.Issues, Issue{Page: page, Reason: "tableau sans quadrillage non repris"})
+		} else if empty {
 			if len(o.Pages) == 0 {
 				out.Empty = append(out.Empty, page)
 			} else {
@@ -114,8 +131,7 @@ func Extract(ctx context.Context, pdf []byte, o Options) (out Result, err error)
 		}
 		// Ici, et non après la lecture : un arrêt demandé y est rattrapé.
 		flush()
-		// L'ordre jour/mois est le même dans tout le document : un seul indice américain,
-		// sans aucun jour après le 12, rend toutes ces dates incertaines.
+		// Une indication explicite reste valable même si les deux ordres coexistent.
 		english, dayFirst := false, false
 		for _, g := range done {
 			for _, c := range g.columns {
@@ -124,7 +140,7 @@ func Extract(ctx context.Context, pdf []byte, o Options) (out Result, err error)
 			}
 		}
 		for _, g := range done {
-			g.protectText(ctx, english && !dayFirst)
+			g.protectText(ctx, monthFirstSeen || english && !dayFirst)
 			out.Tables = append(out.Tables, g.Table)
 		}
 	})

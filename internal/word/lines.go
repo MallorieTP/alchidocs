@@ -24,6 +24,7 @@ type run struct {
 	rise      int
 	spacing   int
 	gap       float64
+	advance   float64 // largeur du morceau dans le PDF
 	rtl       bool
 	underline bool
 }
@@ -108,7 +109,7 @@ func (p *page) fit(l *line, chars []glyph, limit float64, adjacent bool) {
 	var text strings.Builder
 	start := len(l.runs)
 	var current style
-	var measured, gaps, tracking float64
+	var measured, gaps, tracking, left, end float64
 	var targetURL, fontName string
 	var spacing int
 	rise := round(2 * chars[0].Rise)
@@ -126,7 +127,7 @@ func (p *page) fit(l *line, chars []glyph, limit float64, adjacent bool) {
 		}
 		value := text.String()
 		measured += p.width(current, value)
-		l.runs = append(l.runs, run{style: current, text: value, scale: 100, url: targetURL, font: fontName, rise: rise, rtl: rtl, spacing: spacing, underline: underline})
+		l.runs = append(l.runs, run{style: current, text: value, scale: 100, url: targetURL, font: fontName, rise: rise, rtl: rtl, spacing: spacing, underline: underline, advance: end - left})
 		text.Reset()
 	}
 	for i, c := range chars {
@@ -150,7 +151,7 @@ func (p *page) fit(l *line, chars []glyph, limit float64, adjacent bool) {
 				spaces := strings.Repeat(" ", max(1, c.Spaces))
 				if justify && gap > 0 || targetURL != c.URL {
 					flush()
-					r := run{style: current, text: spaces, scale: 100}
+					r := run{style: current, text: spaces, scale: 100, advance: gap}
 					if targetURL == c.URL {
 						r.url = targetURL
 						r.underline = underline && c.Underline
@@ -166,6 +167,7 @@ func (p *page) fit(l *line, chars []glyph, limit float64, adjacent bool) {
 				} else {
 					tracking += float64(len(spaces)*spacing) / 20
 					text.WriteString(spaces)
+					end = c.X
 				}
 			}
 		}
@@ -209,9 +211,17 @@ func (p *page) fit(l *line, chars []glyph, limit float64, adjacent bool) {
 				}, v)
 			}
 		}
+		if text.Len() == 0 {
+			left = c.X
+		}
+		end = c.End + c.Spacing
 		text.WriteString(v)
 	}
 	flush()
+	if p.pptx != nil {
+		// Sans retour automatique, chaque morceau garde sa largeur et son corps.
+		return
+	}
 	x := chars[0].X
 	room := limit - x
 	margin := max(1, .04*room)
@@ -403,13 +413,18 @@ func (p *page) divider(a, b glyph) bool {
 }
 
 func (p *page) lines(rr [][]glyph, right float64) []line {
+	return p.layoutLines(rr, right, false)
+}
+
+// Mesurer les mêmes tabulations avant de compter et d'écrire les lignes.
+func (p *page) layoutLines(rr [][]glyph, right float64, measure bool) []line {
 	out := make([]line, 0, len(rr))
 	for _, row := range rr {
 		p.Charge(len(row), 0)
-		if p.cellNumbers == nil {
+		if !measure && p.cellNumbers == nil {
 			p.result.Lines++
 			p.number++
-		} else {
+		} else if !measure {
 			p.number = p.cellNumbers[row[0].Order]
 		}
 		l := line{x: row[0].X, y: row[0].Y, end: row[len(row)-1].End}
@@ -417,13 +432,17 @@ func (p *page) lines(rr [][]glyph, right float64) []line {
 		for i, c := range row {
 			l.size = max(l.size, c.Height)
 			if i > 0 && (separate(row[i-1], c) || p.divider(row[i-1], c)) {
-				p.fragment(&l, row[start:i], c.X)
 				l.tabs = append(l.tabs, c.X)
-				l.runs = append(l.runs, run{})
+				if !measure {
+					p.fragment(&l, row[start:i], c.X)
+					l.runs = append(l.runs, run{})
+				}
 				start = i
 			}
 		}
-		p.fragment(&l, row[start:], right)
+		if !measure {
+			p.fragment(&l, row[start:], right)
+		}
 		out = append(out, l)
 	}
 	return out

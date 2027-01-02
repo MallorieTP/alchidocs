@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"alchidocs/internal/imgload"
+	"alchidocs/internal/winrt"
 )
 
 func TestFermetureAsync(t *testing.T) {
@@ -19,8 +20,8 @@ func TestFermetureAsync(t *testing.T) {
 	for _, index := range []int{9, 10} {
 		table[index] = syscall.NewCallback(func(_ uintptr) uintptr { called = index; return 0 })
 	}
-	info := object{table: &table}
-	info.closeAsync()
+	info := winrt.Object{Table: &table}
+	info.CloseAsync()
 	if called != 10 {
 		t.Fatalf("IAsyncInfo : méthode %d au lieu de Close", called)
 	}
@@ -30,11 +31,11 @@ func TestChaineLongueurWindows(t *testing.T) {
 	var table [20]uintptr
 	table[7] = syscall.NewCallback(func(_ uintptr, out *uintptr) uintptr {
 		data := []uint16{'A', 0, 'B', 0xd83d, 0xde00}
-		hr, _, _ := createString.Call(uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), uintptr(unsafe.Pointer(out)))
+		hr, _, _ := winrt.CreateString.Call(uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), uintptr(unsafe.Pointer(out)))
 		return hr
 	})
-	word := object{table: &table}
-	if s := word.text(7); s != "A\x00B😀" {
+	word := winrt.Object{Table: &table}
+	if s := word.Text(7); s != "A\x00B😀" {
 		t.Fatalf("Chaîne tronquée %q", s)
 	}
 }
@@ -47,11 +48,11 @@ func TestFinOperation(t *testing.T) {
 		table[8] = syscall.NewCallback(func(_ uintptr, out *uint32) uintptr { *out = 0x80004005; calls += "erreur "; return 0 })
 		table[9] = syscall.NewCallback(func(_ uintptr) uintptr { calls += "annulation"; return 0 })
 		table[10] = syscall.NewCallback(func(_ uintptr) uintptr { calls += "fermeture"; return 0 })
-		info := object{table: &table}
+		info := winrt.Object{Table: &table}
 		var failure any
 		func() {
 			defer func() { failure = recover() }()
-			info.finish(func() Result { calls += "résultat "; return Result{} })
+			info.Finish("RecognizeAsync", func() { calls += "résultat " })
 		}()
 		if status == 1 && (failure != nil || calls != "état résultat fermeture") || status == 3 && (!strings.Contains(fmt.Sprint(failure), "0x80004005") || calls != "état erreur fermeture") {
 			t.Errorf("État %d, appels %q, erreur %v", status, calls, failure)

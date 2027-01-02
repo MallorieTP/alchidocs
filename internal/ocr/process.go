@@ -11,12 +11,12 @@ import (
 	"image/draw"
 	"io"
 	"math"
-	"os"
 	"os/exec"
 	"runtime"
 	"strings"
 	"time"
 
+	"alchidocs/internal/auxiliaire"
 	"alchidocs/internal/imgload"
 )
 
@@ -28,23 +28,16 @@ const maxReply = 2 << 20
 // puis lit deux entiers de 32 bits en petit-boutiste et un octet de gris par pixel.
 // Deux zéros demandent seulement de contrôler la disponibilité du français.
 func Serve(in io.Reader, out io.Writer, capped bool) error {
-	if !capped {
-		return ErrNoCap
-	}
-	timer := time.AfterFunc(timeout+5*time.Second, func() { os.Exit(2) })
-	defer timer.Stop()
-	limit, err := supervise()
+	limit, stop, err := auxiliaire.Start(capped, timeout)
 	if err != nil {
 		return err
 	}
+	defer stop()
 	return serveRequest(in, out, limit)
 }
 
 func serveRequest(in io.Reader, out io.Writer, limit uint64) error {
-	if limit == 0 || limit > imgload.MemoryCap {
-		return ErrNoCap
-	}
-	if err := binary.Write(out, binary.LittleEndian, limit); err != nil {
+	if err := auxiliaire.Announce(out, limit); err != nil {
 		return err
 	}
 	var size [2]uint32
@@ -62,13 +55,7 @@ func serveRequest(in io.Reader, out io.Writer, limit uint64) error {
 			return err
 		}
 	}
-	// Le parent garde le tube ouvert jusqu’à la fin de la réponse.
-	// Un octet supplémentaire ou une fermeture met fin à cette requête unique.
-	go func() {
-		var extra [1]byte
-		io.ReadFull(in, extra[:])
-		os.Exit(2)
-	}()
+	auxiliaire.Watch(in)
 	result, err := native(func(limit int, read func(*image.Gray) Result) Result {
 		if src == nil {
 			return Result{}
@@ -88,8 +75,8 @@ func serveRequest(in io.Reader, out io.Writer, limit uint64) error {
 	return json.NewEncoder(out).Encode(result)
 }
 
-var ErrNoCap = errors.New("le plafond de mémoire de l’auxiliaire n’a pas été posé")
-var errBeforeReply = errors.New("auxiliaire interrompu avant sa première réponse")
+var ErrNoCap = auxiliaire.ErrNoCap
+var errBeforeReply = auxiliaire.ErrBeforeReply
 
 type activationFailure struct {
 	Code uint32 `json:"hresult"`
@@ -133,16 +120,6 @@ func Check(ctx context.Context) error {
 	return err
 }
 
-func command(ctx context.Context) (*exec.Cmd, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, errors.New("programme auxiliaire introuvable")
-	}
-	cmd := exec.CommandContext(ctx, exe, Command)
-	hide(cmd)
-	return cmd, nil
-}
-
 const timeout = 30 * time.Second
 
 type reply struct{ data bytes.Buffer }
@@ -154,56 +131,12 @@ func (r *reply) Write(p []byte) (int, error) {
 	return r.data.Write(p)
 }
 
-var runAuxiliary = runProtected
-
-// Le premier entier de 64 bits est le plafond mesuré en octets. Aucune
-// dimension ni aucun pixel ne sort du parent avant son contrôle.
-func runProtected(cmd *exec.Cmd) error {
-	request, response := cmd.Stdin, cmd.Stdout
-	cmd.Stdin, cmd.Stdout = nil, nil
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	if err = cmd.Start(); err != nil {
-		return err
-	}
-	var limit uint64
-	if err := binary.Read(out, binary.LittleEndian, &limit); err != nil {
-		// Sans annonce, seul le code 4 confirme le refus du plafond.
-		in.Close()
-		cmd.Wait()
-		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 4 {
-			return ErrNoCap
-		}
-		return errBeforeReply
-	}
-	if limit == 0 || limit > imgload.MemoryCap {
-		cmd.Process.Kill()
-		cmd.Wait()
-		return ErrNoCap
-	}
-	_, sendErr := io.Copy(in, request)
-	_, readErr := io.Copy(response, out)
-	if readErr != nil {
-		cmd.Process.Kill()
-	}
-	if err = cmd.Wait(); err != nil {
-		return err
-	}
-	return errors.Join(sendErr, readErr)
-}
+var runAuxiliary = auxiliaire.Run
 
 func exchange(ctx context.Context, src *image.Gray) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd, err := command(ctx)
+	cmd, err := auxiliaire.Command(ctx, Command)
 	if err != nil {
 		return Result{}, err
 	}

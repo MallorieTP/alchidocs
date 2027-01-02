@@ -3,6 +3,7 @@ package tableau
 import (
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -14,12 +15,15 @@ const tol = 1.5
 
 type grid struct {
 	Table
-	columns    []columnInfo
-	x, y       []float64
-	reason     string
-	aligned    bool
-	owners     map[int]int
-	headerFont string
+	columns              []columnInfo
+	x, y                 []float64
+	reason               string
+	aligned              bool
+	owners               map[int]int
+	headerFont, dataFont string
+	continuations        []Table
+	hasDrawing           bool
+	keepTitles           bool // au moins une page sans titre prouvé par sa police
 }
 
 type rule struct {
@@ -41,20 +45,23 @@ type drawing struct {
 	letters    []letter
 	maxHeight  float64
 	candidates int
+	marks      []lecture.Segment
 }
 
-func tables(page *lecture.Drawing) []grid {
+func tables(page *lecture.Drawing) ([]grid, []letter) {
 	if page.Reason != "" {
-		return []grid{{reason: page.Reason}}
+		return []grid{{reason: page.Reason}}, nil
 	}
 	chars, edges, aligned := page.Project(true)
-	a := drawing{Drawing: page, letters: chars}
+	a := drawing{Drawing: page, letters: chars, marks: page.Curves}
 	var rules []rule
 	for _, e := range edges {
 		if math.Abs(e.X-e.End) <= .6 && math.Abs(e.Y-e.EndY) > tol {
 			rules = append(rules, rule{true, (e.X + e.End) / 2, min(e.Y, e.EndY), max(e.Y, e.EndY), e.Width, e.Order})
 		} else if math.Abs(e.Y-e.EndY) <= .6 && math.Abs(e.X-e.End) > tol {
 			rules = append(rules, rule{false, (e.Y + e.EndY) / 2, min(e.X, e.End), max(e.X, e.End), e.Width, e.Order})
+		} else if math.Abs(e.X-e.End) > .6 && math.Abs(e.Y-e.EndY) > .6 {
+			a.marks = append(a.marks, e)
 		}
 	}
 
@@ -70,7 +77,7 @@ func tables(page *lecture.Drawing) []grid {
 	}
 	if len(out) == 0 {
 		if page.Scan {
-			return []grid{{reason: scan}}
+			return []grid{{reason: scan}}, nil
 		}
 		var xs, ys []float64
 		for _, r := range rules {
@@ -81,10 +88,10 @@ func tables(page *lecture.Drawing) []grid {
 			}
 		}
 		if len(coordinates(xs)) >= 3 || len(coordinates(ys)) >= 3 {
-			return []grid{{reason: incomplete}}
+			return []grid{{reason: incomplete}}, chars
 		}
 	}
-	return out
+	return out, chars
 }
 
 // Séparer d'abord par les bandes vides. Aucun croisement trait par trait.
@@ -115,20 +122,45 @@ func (a *drawing) split(r []rule, x bool, depth int, out *[]grid) {
 	for _, v := range r {
 		if v.vertical {
 			g.x = append(g.x, v.at)
-		} else {
-			g.y = append(g.y, v.at)
 		}
 	}
 	g.x = coordinates(g.x)
+	// Un soulignement commence et finit sous le texte, à l'intérieur d'une colonne.
+	kept := r[:0]
+	for _, line := range r {
+		if !line.vertical {
+			i := sort.SearchFloat64s(g.x, line.lo-tol)
+			if i > 0 && i < len(g.x) && line.hi < g.x[i]-tol && a.underlines(line) {
+				continue
+			}
+			g.y = append(g.y, line.at)
+		}
+		kept = append(kept, line)
+	}
 	g.y = coordinates(g.y)
 	if len(g.x) < 3 && len(g.y) < 3 {
 		return
 	}
 	g.reason = incomplete
 	if len(g.x) >= 3 && len(g.y) >= 3 {
-		g.build(a, r)
+		g.build(a, kept)
 	}
 	*out = append(*out, g)
+}
+
+func (a *drawing) underlines(line rule) bool {
+	start := sort.Search(len(a.letters), func(i int) bool { return a.letters[i].Y >= line.at-.3*a.maxHeight })
+	left, right := line.hi, line.lo
+	for _, c := range a.letters[start:] {
+		a.Charge(1, 0)
+		if c.Y >= line.at {
+			break
+		}
+		if line.at-c.Y <= .3*c.Height && line.width <= .15*c.Height && c.End > line.lo && c.X < line.hi {
+			left, right = min(left, c.X), max(right, c.End)
+		}
+	}
+	return right > left && math.Abs(left-line.lo) <= tol && math.Abs(right-line.hi) <= tol
 }
 
 func coordinates(v []float64) []float64 {
@@ -257,6 +289,21 @@ func (g *grid) build(a *drawing, r []rule) {
 		}
 	}
 	g.reason = ""
+	// Un trait de mise en page traversant la grille n'est pas une marque de case.
+	for _, mark := range a.marks {
+		a.Charge(1, 0)
+		x := sort.SearchFloat64s(g.x, min(mark.X, mark.End)) - 1
+		y := sort.SearchFloat64s(g.y, min(mark.Y, mark.EndY)) - 1
+		if x < 0 || y < 0 || x >= cols || y >= rows {
+			continue
+		}
+		id := owners[y*cols+x] - 1
+		m := sizes[id]
+		if max(mark.X, mark.End) < g.x[id%cols+max(1, m.Cols)] && max(mark.Y, mark.EndY) < g.y[id/cols+max(1, m.Rows)] {
+			g.hasDrawing = true
+			break
+		}
+	}
 	by := map[int][]letter{}
 	g.owners = map[int]int{}
 	type placement struct{ owner, count int }
@@ -365,6 +412,10 @@ func (g *grid) build(a *drawing, r []rule) {
 		}
 		a.Charge(0, 0)
 		x, y := id%cols, id/cols
+		if !a.positionExponents(group) {
+			g.reason = "exposant incertain dans la case " + ref(y, x)
+			return
+		}
 		cell, reason := assemble(group, g.x[x], g.x[x+max(1, sizes[id].Cols)])
 		if reason != "" {
 			g.reason = reason
@@ -395,20 +446,20 @@ func (g *grid) build(a *drawing, r []rule) {
 			font = c.FontName
 		}
 	}
-	hasData := false
+	var dataFont string
 	for id, group := range by {
 		if id < n {
 			continue
 		}
 		for _, c := range group {
-			if c.FontName == "" || c.FontName == font {
+			if c.FontName == "" || c.FontName == font || dataFont != "" && c.FontName != dataFont {
 				return
 			}
-			hasData = true
+			dataFont = c.FontName
 		}
 	}
-	if hasData && font != "" {
-		g.headerFont = font
+	if dataFont != "" && font != "" {
+		g.headerFont, g.dataFont = font, dataFont
 		g.Header = max(1, g.Header)
 	}
 }
@@ -434,6 +485,76 @@ func (g *grid) findHeader(cols int) {
 		}
 		g.Header = 2
 	}
+}
+
+var exponentText = regexp.MustCompile(`^([0-9+*()−–-]{1,4}|e|er|re|ère|è|ème|nd|nde|o|os|st|rd|th)$`)
+
+// Reconstituer le décalage Ts d'un exposant placé par ses coordonnées. Un petit libellé
+// au-dessus d'un nombre (« Nb », « Prix HT ») n'en est pas un : sa ligne reste intacte.
+func (a *drawing) positionExponents(chars []letter) bool {
+	var height float64
+	for _, c := range chars {
+		height = max(height, c.Height)
+	}
+	seen := make([]bool, len(chars))
+	for i, first := range chars {
+		if seen[i] || first.Rise != 0 || first.Height > .9*height {
+			continue
+		}
+		var line []int
+		for j := i; j < len(chars) && chars[j].Y-chars[j].Rise-first.Y <= .28*first.Height; j++ {
+			a.Charge(1, 0)
+			if c := chars[j]; !seen[j] && c.Rise == 0 && math.Abs(c.Height-first.Height) <= .05*first.Height {
+				seen[j] = true
+				line = append(line, j)
+			}
+		}
+		sort.Slice(line, func(x, y int) bool { return chars[line[x]].X < chars[line[y]].X })
+		var parts [][]int
+		for k, j := range line {
+			if k == 0 || chars[j].X-chars[line[k-1]].End > .3*first.Height {
+				parts = append(parts, nil)
+			}
+			parts[len(parts)-1] = append(parts[len(parts)-1], j)
+		}
+		if slices.ContainsFunc(parts, func(part []int) bool {
+			var text strings.Builder
+			for _, j := range part {
+				text.WriteString(strings.TrimSpace(chars[j].Text))
+			}
+			return !exponentText.MatchString(text.String())
+		}) {
+			continue
+		}
+		for _, part := range parts {
+			c := chars[part[0]]
+			var base letter
+			for _, b := range chars[i+1:] {
+				a.Charge(1, 0)
+				dy := b.Y - b.Rise - c.Y
+				// Plus haut, c'est une ligne au-dessus, pas un exposant.
+				if dy > .65*height {
+					break
+				}
+				if b.Rise == 0 && c.Height <= .9*b.Height && dy > .28*c.Height && dy <= .65*b.Height && b.X < c.X && (base.Height == 0 || b.X > base.X) {
+					base = b
+				}
+			}
+			if base.Height == 0 {
+				continue
+			}
+			gap := c.X - base.End
+			if gap < -.1*c.Height || gap > .25*base.Height || strings.IndexFunc(base.Text, func(r rune) bool {
+				return unicode.IsLetter(r) || unicode.IsDigit(r)
+			}) < 0 {
+				return false
+			}
+			for _, j := range part {
+				chars[j].Y, chars[j].Rise = base.Y, base.Y-c.Y
+			}
+		}
+	}
+	return true
 }
 
 func assemble(chars []letter, left, right float64) (Cell, string) {
@@ -555,8 +676,9 @@ func (t *grid) connect(g grid) bool {
 	if !proved {
 		return false
 	}
-	if !sameFont {
-		t.headerFont = ""
+	// Une page tardive peut encore employer la police du titre pour des données.
+	if !sameFont || g.dataFont != t.dataFont {
+		t.keepTitles = true
 	}
 	for i, c := range g.columns {
 		p := &t.columns[i]
@@ -569,13 +691,29 @@ func (t *grid) connect(g grid) bool {
 			p.decimal = c.decimal
 		}
 	}
-	for _, m := range g.Merges[j:] {
-		m.Row += len(t.Rows) - g.Header
-		t.Merges = append(t.Merges, m)
-	}
-	t.Rows = append(t.Rows, g.Rows[g.Header:]...)
+	t.continuations = append(t.continuations, g.Table)
 	t.LastPage = g.LastPage
 	return true
+}
+
+func (t *grid) joinPages() []int {
+	var removed []int
+	for _, page := range t.continuations {
+		skip := 0
+		if !t.keepTitles {
+			skip = t.Header
+			removed = append(removed, page.FirstPage)
+		}
+		for _, m := range page.Merges {
+			if m.Row >= skip {
+				m.Row += len(t.Rows) - skip
+				t.Merges = append(t.Merges, m)
+			}
+		}
+		t.Rows = append(t.Rows, page.Rows[skip:]...)
+	}
+	t.continuations = nil
+	return removed
 }
 
 // Grid garde les coordonnées et l'attribution vérifiée des signes, avant typage des valeurs.
@@ -587,7 +725,8 @@ type Grid struct {
 
 // HasTable utilise les mêmes critères qu'Extract, avant les limites propres à Word.
 func HasTable(page *lecture.Drawing) bool {
-	for _, g := range tables(page) {
+	grids, _ := tables(page)
+	for _, g := range grids {
 		if g.reason == "" {
 			return true
 		}
@@ -596,7 +735,8 @@ func HasTable(page *lecture.Drawing) bool {
 }
 
 func Grids(page *lecture.Drawing) (out []Grid, doubt bool) {
-	for _, g := range tables(page) {
+	grids, _ := tables(page)
+	for _, g := range grids {
 		if g.reason != "" || !g.aligned || len(g.x) > 64 {
 			doubt = true
 			continue

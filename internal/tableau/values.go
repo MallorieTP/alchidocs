@@ -18,6 +18,28 @@ var (
 )
 var earliest = time.Date(1900, 3, 1, 0, 0, 0, 0, time.UTC)
 
+// La légende peut se trouver hors des grilles, voire sur une autre page.
+func mentionsMonthFirst(chars []letter) bool {
+	var b strings.Builder
+	for _, c := range chars {
+		b.WriteString(c.Text)
+	}
+	return strings.Contains(strings.ToUpper(b.String()), "MM/DD")
+}
+
+func hasUSDate(rows [][]Cell) bool {
+	for _, row := range rows {
+		for _, c := range row {
+			if strings.Count(c.Text, "/") == 2 {
+				if d, err := time.Parse("1/2/2006", c.Text); err == nil && d.Day() > 12 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func date(s string) (time.Time, bool) {
 	layout := "02/01/2006"
 	if isoDate.MatchString(s) {
@@ -257,7 +279,9 @@ func (g *grid) protectText(ctx context.Context, american bool) {
 			if i%1024 == 0 && ctx.Err() != nil {
 				panic(ctx.Err())
 			}
-			if c := row[col]; c.Kind == Number || c.Kind == Date {
+			c := row[col]
+			ambiguous := c.Kind == Date && c.Date.Day() <= 12 && frenchDate.MatchString(c.Text)
+			if info.keepText && (c.Kind == Number || c.Kind == Date) || american && ambiguous {
 				row[col] = Cell{Kind: Text, Text: c.Text, Right: c.Right}
 			}
 		}

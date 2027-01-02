@@ -73,7 +73,7 @@ try {
     $exe = Join-Path $stage 'alchidocs-bureau.exe'
     $first = $null
     foreach ($pass in 1,2) {
-        go build -buildvcs=false -tags $tags -trimpath -ldflags '-s -w -buildid= -H=windowsgui -X alchidocs/internal/cli.Version=0.5.0-bureau-experimental' -o $exe .
+        go build -buildvcs=false -tags $tags -trimpath -ldflags '-s -w -buildid= -H=windowsgui -X alchidocs/internal/cli.Version=0.6.0-bureau-experimental' -o $exe .
         Assert-GoResult
         $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         Write-Host "Compilation $pass SHA-256 $hash"

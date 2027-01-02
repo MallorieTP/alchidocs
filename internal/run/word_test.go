@@ -32,6 +32,26 @@ func TestDetectionTournee(t *testing.T) {
 	}
 }
 
+func TestExportODTLienTourneSeul(t *testing.T) {
+	in, o := dirs(t)
+	const body = "BT /F 10 Tf 0 1 -1 0 50 50 Tm (Entretien) Tj ET"
+	data := fmt.Sprintf("%%PDF-1.6\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n"+
+		"2 0 obj\n<</Type/Pages/Count 1/Kids[3 0 R]>>\nendobj\n"+
+		"3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>"+
+		"/Annots[<</Subtype/Link/Rect[35 45 60 130]/A<</S/URI/URI(https://example.org/plan)>>>>]/Contents 4 0 R>>\nendobj\n"+
+		"4 0 obj\n<</Length %d>>\nstream\n%s\nendstream\nendobj\ntrailer\n<</Size 5/Root 1 0 R>>\nstartxref\n0\n%%%%EOF\n", len(body), body)
+	write(t, filepath.Join(in, "entretien.pdf"), []byte(data))
+	res, err := ExportPDF(t.Context(), PDFOptions{Word: true, ODF: true, In: o.In, Out: o.Out})
+	if err != nil || res.ExitCode() != 0 || len(res.Files) != 1 {
+		t.Fatal(res, err)
+	}
+	f := res.Files[0]
+	if f.Lines != 1 || f.ODT != filepath.Join(o.Out, "entretien.odt") {
+		t.Fatal(f)
+	}
+	wantNames(t, o.Out, "entretien.odt")
+}
+
 func TestWordDelaiDuChoix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "entretien.pdf")
 	write(t, path, heavyPDF(1))

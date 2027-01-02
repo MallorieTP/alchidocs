@@ -12,12 +12,16 @@ Cette carte décrit le code en développement. Elle ne qualifie pas un déploiem
 
 ## Du fichier au résultat
 
-Pour un dépôt de PDF seuls, [PreferExcel](../internal/run/word.go) cherche une grille avec `lecture.Read` et `tableau.Grids` dans les dix premières pages du premier PDF. Il utilise le même plafond mémoire que la conversion. Après deux secondes ou en cas de doute, le choix revient à Word.
+Pour un dépôt de PDF seuls, [PreferExcel](../internal/run/word.go) cherche une grille avec `lecture.Read` et `tableau.HasTable` dans les dix premières pages du premier PDF. Il utilise le même plafond mémoire que la conversion. Après deux secondes ou en cas de doute, le choix revient à Word.
 
-Les commandes `--word` et `--excel` et la fenêtre partagent la [gestion du lot](../internal/run/tableaux.go). Avant chaque renommage sans remplacement, le programme relit l’original octet par octet et vérifie l’arrêt demandé.
+La fenêtre et les commandes `--word`, `--odt`, `--excel`, `--ods`, `--pptx`, `--png` et `--jpeg` partagent la [gestion du lot](../internal/run/tableaux.go). Avant chaque renommage sans remplacement, le programme relit l’original octet par octet et vérifie l’arrêt demandé.
 
-- [Word](../internal/cli/word_integration_test.go) appelle `word.Convert`. Chaque section de `word/document.xml` correspond à une page sélectionnée. Le programme vérifie son texte, signale les pages vides et refuse un document sans texte.
-- [Excel](../internal/cli/excel_integration_test.go) appelle `tableau.Extract` puis `tableau.XLSX` si un tableau est repris.
+- Pour le texte, `word.Convert` produit le [DOCX](../internal/cli/word_integration_test.go) et `word.ConvertODT` l’[ODT](../internal/word/odt.go). Le [contrôle avant publication](../internal/run/word.go) vérifie le texte et les dessins écrits. Il signale les pages vides et refuse la sortie si elles le sont toutes. Un rectangle blanc couvrant la page reste écrit mais ne compte pas comme contenu.
+- Pour les grilles, `tableau.Extract` précède `tableau.XLSX` ou `tableau.ODS`. Sans tableau repris, aucun classeur XLSX ou ODS n’est créé.
+- `word.ConvertPPTX` crée une diapositive par page. Les mêmes règles de publication s’appliquent.
+- En DOCX, ODT et PPTX, un scan repris reste une image, sans lecture de son texte. Sous Windows uniquement, [le secours](../internal/rendu/rendu.go) ouvre une seule session à 200 ppp pour les scans sans texte qui le nécessitent. Avant chaque demande, le lecteur vérifie les plafonds de 40 millions de pixels par rendu et de 500 millions de pixels cumulés par document. Il contrôle ensuite les dimensions reçues. Une session interrompue ne redémarre pas pour les scans suivants.
+- Pour les exports PNG et JPEG sous Windows, [le rendu](../internal/rendu/process.go) conserve le document ouvert dans un auxiliaire plafonné. Après une panne ou un délai dépassé, la page suivante repart dans un nouvel auxiliaire. [Chaque image](../internal/run/images.go) est publiée séparément.
+- ODT et ODS partagent l’[écriture OpenDocument 1.3](../internal/odf/odf.go). Voir les [essais des commandes](../internal/cli/odf_test.go) et les [mesures de rendu et de contenu](UTILISATION.md#choisir-un-format-ouvert-pour-libreoffice).
 
 Le parcours historique des images suit ces étapes.
 
@@ -38,7 +42,7 @@ Options CLI ou réglages d'interface
 | [plainfile](../internal/plainfile), [linktest](../internal/linktest) | Primitives de lecture bornée et fichier ordinaire ; tests de liens pour les essais uniquement. Ne pas confondre ces primitives avec une isolation du système entier. |
 | [watch](../internal/watch), [mcpsrv](../internal/mcpsrv) | Surveillance, journal et marqueurs ; interface MCP restreinte à des racines déclarées, que le noyau fait respecter sous Linux. Non utilisés pour la première recette ; ne pas expérimenter sur des dossiers de travail. |
 | [conversion](../internal/conversion), [office](../internal/office) | Catalogue consultatif `alchidocs.capabilities/1`, plan de conversion et prélecture Office, moteurs externes bloqués ; une route décrite ou une prévalidation n'autorise pas son exécution. |
-| [tableau](../internal/tableau) | Interface de lecture des tableaux quadrillés en vrai texte et de création XLSX. Hors surveillance, MCP et programme Bureautique. |
+| [tableau](../internal/tableau) | Interface de lecture des tableaux quadrillés en vrai texte et de création XLSX ou ODS. Hors surveillance, MCP et programme Bureautique. |
 | [reconstruction](../internal/reconstruction) | Laboratoire séparé de construction DOCX/PPTX/XLSX/CSV depuis des entrées normalisées et contrôlées. |
 
 ## Configuration, données et contrats

@@ -373,7 +373,7 @@ func TestTableauxIdentiteChemin(t *testing.T) {
 }
 
 func TestPDFRenommageIncertain(t *testing.T) {
-	for _, ext := range []string{".docx", ".xlsx"} {
+	for _, ext := range []string{".docx", ".xlsx", ".pptx", "-page-001.png", "-page-002.jpeg"} {
 		t.Run(ext, func(t *testing.T) {
 			in, o := dirs(t)
 			mkdir(t, o.Out)

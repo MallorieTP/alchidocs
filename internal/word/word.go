@@ -8,18 +8,21 @@ import (
 	"encoding/xml"
 	"fmt"
 	"math"
+	"runtime"
 	"sort"
 
 	"alchidocs/internal/lecture"
+	"alchidocs/internal/rendu"
 	"alchidocs/internal/tableau"
 )
 
 type Options lecture.Options
 type Issue lecture.Issue
 type Result struct {
-	DOCX         []byte
-	Pages, Lines int
-	Issues       []Issue
+	DOCX, ODT, PPTX []byte
+	Pages, Lines    int
+	Issues          []Issue
+	BackgroundOnly  []int // rangs dans la sortie, avant retour aux numéros du PDF
 }
 
 const MaxBytes = lecture.MaxBytes
@@ -44,6 +47,8 @@ type writer struct {
 	result      Result
 	body, links bytes.Buffer
 	zip         *zip.Writer
+	odt         *odtWriter
+	pptx        *pptxWriter
 	id          int
 	urls        map[string]int
 }
@@ -64,21 +69,10 @@ func Convert(ctx context.Context, pdf []byte, o Options) (Result, error) {
 	d := writer{ctx: ctx, zip: zip.NewWriter(&buf)}
 	d.links.WriteString(declaration + relations)
 	d.body.WriteString(declaration + document)
-	err := lecture.Read(ctx, pdf, lecture.Options(o), true, func(n int, a *lecture.Drawing, last bool) {
-		d.result.Pages++
-		p := page{Drawing: a, writer: &d, n: n, seen: map[string]bool{}}
-		p.render(last)
-		d.check()
-	})
-	if err != nil {
+	if err := d.read(pdf, o); err != nil {
 		return Result{}, err
 	}
-	d.body.WriteString("</w:body></w:document>")
-	d.links.WriteString("</Relationships>")
-	d.part("[Content_Types].xml", []byte(declaration+contentTypes))
-	d.part("_rels/.rels", []byte(declaration+relations+`<Relationship Id="rId1" Type="`+rel+`/officeDocument" Target="word/document.xml"/></Relationships>`))
-	d.part("word/_rels/document.xml.rels", d.links.Bytes())
-	d.part("word/document.xml", d.body.Bytes())
+	d.finishDOCX()
 	if err := d.zip.Close(); err != nil {
 		return Result{}, err
 	}
@@ -89,8 +83,50 @@ func Convert(ctx context.Context, pdf []byte, o Options) (Result, error) {
 	return d.result, nil
 }
 
+var openScans = rendu.Scans
+
+func (d *writer) read(pdf []byte, o Options) error {
+	var render func(int) []byte
+	var closeSession func()
+	defer func() {
+		if closeSession != nil {
+			closeSession()
+		}
+	}()
+	return lecture.Read(d.ctx, pdf, lecture.Options(o), true, func(n int, a *lecture.Drawing, last bool) {
+		if runtime.GOOS == "windows" && a.CanRender(rendu.MaxPixels) {
+			if render == nil {
+				render, closeSession = openScans(d.ctx, pdf)
+			}
+			a.UseScan(render(n))
+		}
+		d.result.Pages++
+		p := page{Drawing: a, writer: d, n: n, seen: map[string]bool{}}
+		p.render(last)
+		d.check()
+	})
+}
+
+func (d *writer) finishDOCX() {
+	d.body.WriteString("</w:body></w:document>")
+	d.links.WriteString("</Relationships>")
+	d.part("[Content_Types].xml", []byte(declaration+contentTypes))
+	d.part("_rels/.rels", []byte(declaration+relations+`<Relationship Id="rId1" Type="`+rel+`/officeDocument" Target="word/document.xml"/></Relationships>`))
+	d.part("word/_rels/document.xml.rels", d.links.Bytes())
+	d.part("word/document.xml", d.body.Bytes())
+}
+
 func (d *writer) check() {
-	if d.links.Len() > 16<<20 || d.body.Len() > 48<<20 || d.id > 20000 || d.result.Lines > 60000 {
+	size := d.body.Len()
+	if a := d.odt; a != nil {
+		size += a.auto.Len() + a.flow.Len() + a.layouts.Len() + a.masters.Len()
+	}
+	links := d.links.Len()
+	if a := d.pptx; a != nil {
+		size += a.written + a.front.Len()
+		links += a.relations
+	}
+	if links > 16<<20 || size > 48<<20 || d.id > 20000 || d.result.Lines > 60000 {
 		panic(ErrTooBig)
 	}
 	if d.ctx.Err() != nil {
@@ -130,7 +166,9 @@ func tw(x float64) int    { return round(20 * x) }
 const tiny = `<w:rPr><w:sz w:val="2"/></w:rPr>`
 
 func (p *page) render(last bool) {
-	if p.Width < 2 || p.Height < 3 || p.Width > 1584 || p.Height > 1584 {
+	if p.pptx != nil {
+		p.startSlide()
+	} else if p.Width < 2 || p.Height < 3 || p.Width > 1584 || p.Height > 1584 {
 		panic(ErrTooBig)
 	}
 	p.warn(p.Reason)
@@ -138,18 +176,40 @@ func (p *page) render(last bool) {
 		p.warn(s)
 	}
 	chars, segments, _ := p.Project(false)
+	if len(chars) == 0 && p.whiteBackgroundOnly() {
+		p.result.BackgroundOnly = append(p.result.BackgroundOnly, p.result.Pages)
+	}
 	var grids []tableau.Grid
 	if p.Reason == "" {
 		grids, _ = tableau.Grids(p.Drawing)
 	}
 	sort.SliceStable(grids, func(i, j int) bool { return grids[i].Y[0] < grids[j].Y[0] })
-	// L'ancre d'un point évite l'espacement ignoré en tête de section.
-	p.print(`<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>%s</w:pPr>`, tiny)
+	if p.odt != nil {
+		p.odtPage()
+	} else if p.pptx == nil {
+		// L'ancre d'un point évite l'espacement ignoré en tête de section.
+		p.print(`<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>%s</w:pPr>`, tiny)
+	}
 	p.cursor = 20
 	chars, turned := p.rotated(chars, segments)
 	p.dividers(segments, 0)
 	tables, rest := p.tables(chars, grids)
 	p.shapes(chars, turned, tables)
+	if p.pptx != nil {
+		p.content(tables, rest)
+		p.finishSlide()
+		return
+	}
+	if p.odt != nil {
+		// Séparer le flux des cadres pour les ancrer sans ajouter de ligne.
+		p.body, p.odt.flow = p.odt.flow, p.body
+		p.content(tables, rest)
+		p.body, p.odt.flow = p.odt.flow, p.body
+		p.body.WriteString("</text:p>")
+		p.body.Write(p.odt.flow.Bytes())
+		p.odt.flow.Reset()
+		return
+	}
 	p.body.WriteString("</w:p>")
 	p.content(tables, rest)
 	if !last {
@@ -184,7 +244,9 @@ func (p *page) text(rr [][]glyph, bottom float64) {
 		return
 	}
 	lines := p.lines(rr, p.Width)
-	frame := false
+	// Après un tableau, Word peut agrandir les rangées ODT et décaler
+	// tout le texte suivant. Le rattacher à la page, comme les colonnes.
+	frame := p.odt != nil && p.odt.afterTable
 	for i, l := range lines {
 		if i > 0 && l.y-lines[i-1].y < .85*l.size {
 			prev := lines[i-1]
@@ -203,25 +265,32 @@ func (p *page) text(rr [][]glyph, bottom float64) {
 	p.paragraphs(lines, 0, p.Width, bottom, frame)
 }
 
+func (p *page) hyperlink(url string) int {
+	if p.urls == nil {
+		p.urls = make(map[string]int)
+	}
+	if id, ok := p.urls[url]; ok {
+		return id
+	}
+	p.id++
+	p.urls[url] = p.id
+	fmt.Fprintf(&p.links, `<Relationship Id="rId%d" Type="%s/hyperlink" TargetMode="External" Target="`, p.id, rel)
+	xml.EscapeText(&p.links, []byte(url))
+	p.links.WriteString(`"/>`)
+	return p.id
+}
+
 func (p *page) run(r run) {
+	if p.odt != nil {
+		p.odtRun(r, false)
+		return
+	}
 	if r.text == "" {
 		p.print("<w:r><w:tab/></w:r>")
 		return
 	}
 	if r.url != "" {
-		if p.urls == nil {
-			p.urls = make(map[string]int)
-		}
-		id, ok := p.urls[r.url]
-		if !ok {
-			p.id++
-			id = p.id
-			p.urls[r.url] = id
-			fmt.Fprintf(&p.links, `<Relationship Id="rId%d" Type="%s/hyperlink" TargetMode="External" Target="`, id, rel)
-			xml.EscapeText(&p.links, []byte(r.url))
-			p.links.WriteString(`"/>`)
-		}
-		p.print(`<w:hyperlink r:id="rId%d">`, id)
+		p.print(`<w:hyperlink r:id="rId%d">`, p.hyperlink(r.url))
 	}
 	font := r.font
 	if font == "" {
@@ -274,7 +343,27 @@ func (l line) requiredHeight(lower int) int {
 	return h
 }
 
-func (p *page) paragraphs(lines []line, origin, right, bottom float64, frames bool) {
+func paragraphLength(lines []line, edge float64) (count, height int) {
+	first := lines[0]
+	height = tw(1.13 * first.size)
+	count = 1
+	for count < len(lines) {
+		prev, next := lines[count-1], lines[count]
+		step := tw(next.y - first.y)
+
+		if len(prev.tabs)+len(next.tabs) != 0 || math.Abs(first.x-next.x) > .35 || math.Abs(first.size-next.size) > .15 ||
+			edge-prev.end > max(12, .09*(edge-first.x)) || step < tw(first.size)*count || step > tw(1.42*first.size)*count || count > 1 && abs(step-count*height) > 4 {
+			break
+		}
+		if count == 1 {
+			height = step
+		}
+		count++
+	}
+	return count, height
+}
+
+func paragraphEdge(lines []line) float64 {
 	// Le bord utile se déduit des fins de lignes, pas de la feuille entière.
 	edge := 0.
 	for _, l := range lines {
@@ -282,25 +371,20 @@ func (p *page) paragraphs(lines []line, origin, right, bottom float64, frames bo
 			edge = max(edge, l.end)
 		}
 	}
+	return edge
+}
+
+func (p *page) paragraphs(lines []line, origin, right, bottom float64, frames bool) {
+	edge := paragraphEdge(lines)
 	for len(lines) > 0 {
 		first := lines[0]
-		height := tw(1.13 * first.size)
-		count := 1
-		for count < len(lines) {
-			prev, next := lines[count-1], lines[count]
-			step := tw(next.y - first.y)
-
-			if len(prev.tabs)+len(next.tabs) != 0 || math.Abs(first.x-next.x) > .35 || math.Abs(first.size-next.size) > .15 ||
-				edge-prev.end > max(12, .09*(edge-first.x)) || step < tw(first.size)*count || step > tw(1.42*first.size)*count || count > 1 && abs(step-count*height) > 4 {
-				break
-			}
-			if count == 1 {
-				height = step
-			}
-			count++
-		}
+		count, height := paragraphLength(lines, edge)
 		group := lines[:count]
 		lines = lines[count:]
+		if p.pptx != nil {
+			p.slideText(group, float64(height)/20, 0)
+			continue
+		}
 		if count == 1 {
 			need := first.requiredHeight(0)
 			room := (tw(first.y) - p.cursor) * 5 / 4
@@ -345,29 +429,42 @@ func (p *page) writeParagraph(group []line, origin, right float64, top, height, 
 		available = min(available, edge-first.x+max(2, .035*(edge-first.x)))
 	}
 	after := max(0, tw(right-first.x-available))
-	p.print(`<w:p><w:pPr><w:keepNext w:val="0"/><w:keepLines w:val="0"/><w:widowControl w:val="0"/>`)
-	if frame {
-		p.print(`<w:framePr w:w="%d" w:hSpace="0" w:vSpace="0" w:wrap="none" w:hAnchor="page" w:vAnchor="page" w:x="%d" w:y="%d"/>`, max(1, tw(available)), tw(first.x), max(0, top))
-		before, left, after = 0, 0, 0
-	} else {
+	if !frame {
 		p.cursor += before + count*height
 	}
-	if len(first.tabs) > 0 {
-		p.body.WriteString("<w:tabs>")
-		for _, x := range first.tabs {
-			if frame {
-				x -= first.x
-			} else {
-				x -= origin
-			}
-			p.print(`<w:tab w:val="left" w:pos="%d"/>`, tw(x))
+	if p.odt != nil {
+		if frame {
+			p.odtFrame(first.x, available, top, count*height)
+			before, left, after = 0, 0, 0
 		}
-		p.body.WriteString("</w:tabs>")
+		p.odtParagraph(first, height, before, left, after)
+	} else {
+		p.print(`<w:p><w:pPr><w:keepNext w:val="0"/><w:keepLines w:val="0"/><w:widowControl w:val="0"/>`)
+		if frame {
+			p.print(`<w:framePr w:w="%d" w:hSpace="0" w:vSpace="0" w:wrap="none" w:hAnchor="page" w:vAnchor="page" w:x="%d" w:y="%d"/>`, max(1, tw(available)), tw(first.x), max(0, top))
+			before, left, after = 0, 0, 0
+		}
+		if len(first.tabs) > 0 {
+			p.body.WriteString("<w:tabs>")
+			for _, x := range first.tabs {
+				if frame {
+					x -= first.x
+				} else {
+					x -= origin
+				}
+				p.print(`<w:tab w:val="left" w:pos="%d"/>`, tw(x))
+			}
+			p.body.WriteString("</w:tabs>")
+		}
+		p.print(`<w:suppressAutoHyphens/><w:snapToGrid w:val="0"/><w:spacing w:before="%d" w:after="0" w:line="%d" w:lineRule="exact"/><w:ind w:left="%d" w:right="%d" w:firstLine="0"/>%s</w:pPr>`, before, max(1, height), left, after, tiny)
 	}
-	p.print(`<w:suppressAutoHyphens/><w:snapToGrid w:val="0"/><w:spacing w:before="%d" w:after="0" w:line="%d" w:lineRule="exact"/><w:ind w:left="%d" w:right="%d" w:firstLine="0"/>%s</w:pPr>`, before, max(1, height), left, after, tiny)
 	for i, l := range group {
 		if i > 0 {
-			p.body.WriteString("<w:r><w:br/></w:r>")
+			if p.odt != nil {
+				p.body.WriteString("<text:line-break/>")
+			} else {
+				p.body.WriteString("<w:r><w:br/></w:r>")
+			}
 		}
 		for _, r := range l.runs {
 			if scriptHeight(r.size, r.rise) > height {
@@ -385,6 +482,14 @@ func (p *page) writeParagraph(group []line, origin, right float64, top, height, 
 			p.run(r)
 		}
 	}
-	p.body.WriteString("</w:p>")
+	if p.odt != nil {
+		p.body.WriteString("</text:p>")
+		if frame {
+			p.body.WriteString("</draw:text-box></draw:frame>")
+			p.body, p.odt.flow = p.odt.flow, p.body
+		}
+	} else {
+		p.body.WriteString("</w:p>")
+	}
 }
 func abs(n int) int { return max(n, -n) }

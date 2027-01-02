@@ -2,6 +2,27 @@
 
 Ce journal décrit des états de développement et les preuves associées, pas des versions binaires ni une garantie de sécurité. Aucun tag de release ou paquet exécutable n'est annoncé ici.
 
+## 2 janvier 2027 — version 0.6.0 : PowerPoint, ODT, ODS et images
+
+- `--pptx` crée une présentation modifiable par PDF. Les scans restent des images avec un avertissement.
+- Sous Windows, `--png` et `--jpeg` exportent les pages en images. La fenêtre utilise 150 ppp. La commande accepte `--dpi` de 72 à 600. Le bilan précise les pages en échec.
+- En plus de DOCX et XLSX, la fenêtre et la ligne de commande proposent deux formats OpenDocument 1.3. `--odt` reprend le texte modifiable et `--ods` les tableaux quadrillés. Les scans ne sont pas lus.
+- Le 02/01/2027, 19 PDF fictifs (57 pages) ont été convertis en ODT. Dans les rendus de LibreOffice et de Microsoft Word pour Windows, 1 908 lignes sur 1 909 ont gardé la même page, le même rang et le même texte. Le bilan a signalé la ligne en police Type3.
+- Le 02/01/2027, 24 PDF quadrillés ont été convertis en ODS. Après ouverture dans LibreOffice et Microsoft Excel, toutes les cases correspondaient au PDF.
+
+Ces résultats ne valent que pour ces exemples.
+
+### Corrections
+
+- Excel et ODS signalent désormais les tableaux sans quadrillage repérés sur une page qui contient aussi une grille, même vide ou refusée. Le repérage n’est pas complet : le bilan affiché dans la fenêtre et en sortie texte rappelle donc que seuls les tableaux quadrillés sont repris. Le JSON ne porte pas ce rappel.
+- Excel et ODS gardent la première rangée répétée si sa police ne la distingue pas des données sur toutes les pages du tableau. En cas de retrait, le bilan et le JSON (`repeated_rows_removed`) indiquent les pages concernées sans changer le code de sortie.
+- Les dates ambiguës restent en texte dans tout le document dès qu’une date du tableau exige l’ordre mois/jour ou qu’une page mentionne `MM/DD`.
+- Le repérage des totaux sans quadrillage tient compte des montants suivis d’une devise.
+- Un exposant placé par ses coordonnées suit sa base en texte. En cas de doute, le bilan indique la case.
+- Une coche, une croix ou un cercle tracé à l’intérieur d’une case donne lieu à un avis « dessin non repris » par page. Un tracé commun à plusieurs cases peut y échapper.
+
+**Mesures du jour sous Windows 11** : 1 606 réussites, 7 cas ignorés, 0 échec pour le programme de base, fenêtres, lecture et second disque NTFS réels compris ; 332 réussites, 0 échec pour `bureau/` ; `govulncheck` sans alerte. Empreinte SHA-256 d'`alchidocs.exe` 0.6.0 : `729848bf3fa982cdf8242472bf2d35d698c4ac7af9b0d5347b60c23e7908feba`.
+
 ## 2 janvier 2027 — version 0.5.0 : PDF vers Word et Excel
 
 - **PDF → Word (modifiable)** dans la fenêtre et avec `--word`. Un document par PDF avec texte repris, en Times New Roman. Le bilan signale les omissions. Les scans ne sont pas lus. Objectif : même page, même ligne, même texte. Le 02/01/2027, 19 PDF fictifs produits avec Edge, LibreOffice et Microsoft Word ont été convertis en DOCX (57 pages). Microsoft Word pour Windows (version 16.0.14334) a ouvert ces documents sans réparation et les a réenregistrés en PDF. 1 908 lignes sur 1 909 ont gardé la même page, le même rang et le même texte. La dernière est un titre écrit avec une police Type3, remplacé par des □ et signalé dans le bilan. Ces résultats ne valent que pour ces exemples. Les PDF produits sur Mac n’ont pas été essayés. Voir les [limites](docs/UTILISATION.md#reprendre-le-texte-dans-word).

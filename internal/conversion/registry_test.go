@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,7 +24,7 @@ func TestCatalogueFailClosed(t *testing.T) {
 			t.Fatal(k)
 		}
 		seen[k] = true
-		if k == "pdf:xlsx:editable" || k == "pdf:docx:editable" {
+		if k == "pdf:pptx:editable" || runtime.GOOS == "windows" && (k == "pdf:png:visual" || k == "pdf:jpeg:visual") || k == "pdf:xlsx:editable" || k == "pdf:docx:editable" || k == "pdf:odt:editable" || k == "pdf:ods:editable" {
 			if !r.Operational || r.State != Available || r.EntryPoint == "" {
 				t.Fatal(r)
 			}
@@ -47,12 +48,29 @@ func TestCatalogueFailClosed(t *testing.T) {
 		t.Fatal("PDF passthrough must not appear as safe route")
 	}
 }
+func TestCataloguePowerPointEtImages(t *testing.T) {
+	for _, tc := range []struct {
+		out, mode string
+		ready     bool
+	}{
+		{"pptx", "editable", true}, {"png", "visual", runtime.GOOS == "windows"}, {"jpeg", "visual", runtime.GOOS == "windows"},
+	} {
+		p, ok := PlanForDeclaredFormats("pdf", tc.out, tc.mode)
+		if !ok || p.CanExecute || p.Converted || p.Route.Operational != tc.ready || strings.Contains(p.Route.EntryPoint, "--"+tc.out) != tc.ready {
+			t.Fatal(p)
+		}
+		if !tc.ready && (p.Route.State != Blocked || !strings.Contains(p.Route.Limits, "Windows")) {
+			t.Fatal(p)
+		}
+	}
+}
+
 func TestWordCatalogue(t *testing.T) {
 	p, ok := PlanForDeclaredFormats("pdf", "docx", "editable")
 	if !ok || !p.Route.Operational || p.Route.State != Available || !strings.Contains(p.Route.EntryPoint, "--word") || p.CanExecute || p.Converted {
 		t.Fatal(p)
 	}
-	for _, part := range []string{"Objectif : même page, même ligne, même texte", "Times New Roman", "Scans non lus", "128 Mio", "200 pages"} {
+	for _, part := range []string{"Objectif : même page, même ligne, même texte", "Times New Roman", "Scans conservés en images", "128 Mio", "200 pages"} {
 		if !strings.Contains(p.Route.Limits, part) {
 			t.Fatal(p.Route.Limits)
 		}
@@ -67,6 +85,23 @@ func TestWordCatalogue(t *testing.T) {
 	}
 }
 
+func TestCatalogueOpenDocument(t *testing.T) {
+	for format, mesures := range map[string][]string{
+		"odt": {"19 PDF", "57 pages", "1 908 lignes sur 1 909", "Type3", "Microsoft Word pour Windows"},
+		"ods": {"24 PDF", "Microsoft Excel", "cases"},
+	} {
+		p, ok := PlanForDeclaredFormats("pdf", format, "editable")
+		if !ok || !p.Route.Operational || !strings.Contains(p.Route.EntryPoint, "--"+format) {
+			t.Fatal(p)
+		}
+		for _, s := range append(mesures, "02/01/2027", "LibreOffice", "ces exemples") {
+			if !strings.Contains(p.Route.Evidence, s) {
+				t.Errorf("%s : mesure absente %q", format, s)
+			}
+		}
+	}
+}
+
 func TestConsultationNeverConverts(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	handled, code := HandleCLI([]string{"--capabilities"}, &stdout, &stderr)
@@ -74,7 +109,7 @@ func TestConsultationNeverConverts(t *testing.T) {
 	if !handled || code != 0 || json.Unmarshal(stdout.Bytes(), &c) != nil || !c.NewRoutesEnabled {
 		t.Fatal(code, stderr.String())
 	}
-	for _, a := range [][]string{{"--plan", "docx", "pdf", "pdf"}, {"--plan", "pdf", "png", "visual"}, {"--plan", "pdf", "csv", "editable"}} {
+	for _, a := range [][]string{{"--plan", "docx", "pdf", "pdf"}, {"--plan", "pdf", "txt", "text"}, {"--plan", "pdf", "csv", "editable"}} {
 		stdout.Reset()
 		stderr.Reset()
 		handled, code = HandleCLI(a, &stdout, &stderr)
@@ -99,5 +134,21 @@ func TestConsultationNeverConverts(t *testing.T) {
 	}
 	if h, _ := HandleCLI([]string{"--in", "x"}, &stdout, &stderr); h {
 		t.Fatal("legacy conversion intercepted")
+	}
+}
+
+func TestCatalogueScans(t *testing.T) {
+	for _, r := range Snapshot().Routes {
+		if r.Input != "pdf" || !r.Operational {
+			continue
+		}
+		switch r.Output {
+		case "docx", "odt", "pptx":
+			for _, motif := range []string{"image", "texte non lu", "Windows", "200 ppp", "pixels"} {
+				if !strings.Contains(r.Limits, motif) {
+					t.Errorf("%s : limite absente %q", r.Output, motif)
+				}
+			}
+		}
 	}
 }

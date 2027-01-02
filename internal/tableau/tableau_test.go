@@ -168,7 +168,7 @@ func TestPages(t *testing.T) {
 	if r.Pages != 5 || len(r.Tables) != 3 || len(r.Issues) != 0 || r.Tables[0].LastPage != 2 {
 		t.Fatal(r)
 	}
-	check(t, r.Tables[0], "Section|Effectif", "Lecture|14", "Lecture|32")
+	check(t, r.Tables[0], "Section|Effectif", "Lecture|14", "Section|Effectif", "Lecture|32")
 	r = read(t, b, 2, 4)
 	if r.Pages != 2 || len(r.Tables) != 1 || !reflect.DeepEqual(r.Issues, []Issue{{4, absent}}) {
 		t.Fatal(r)
@@ -176,6 +176,12 @@ func TestPages(t *testing.T) {
 	if empty := read(t, pdf("", "")); len(empty.Issues) != 0 || !reflect.DeepEqual(empty.Empty, []int{1, 2}) {
 		t.Fatal("pages sans tableau")
 	}
+}
+
+// La même journée fermée en tête de deux semaines est une donnée, pas un titre.
+func TestRangeeRepetee(t *testing.T) {
+	a := one(t, pdf(stock("Lundi", "Ferme", "Mardi", "18"), stock("Lundi", "Ferme", "Mardi", "19")))
+	check(t, a, "Lundi|Ferme", "Mardi|18", "Lundi|Ferme", "Mardi|19")
 }
 
 func TestDocument(t *testing.T) {
